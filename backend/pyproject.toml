@@ -1,0 +1,55 @@
+[tool.poetry]
+name = "onechair-backend"
+version = "0.1.0"
+description = "OneChair AI Messaging Receptionist Backend"
+authors = ["Your Name <you@example.com>"]
+readme = "README.md"
+
+[tool.poetry.dependencies]
+python = "^3.11"
+fastapi = "^0.109.0"
+uvicorn = {extras = ["standard"], version = "^0.27.0"}
+pydantic = "^2.5.0"
+pydantic-settings = "^2.1.0"
+sqlalchemy = "^2.0.25"
+alembic = "^1.13.1"
+asyncpg = "^0.29.0"
+supabase = "^2.3.4"
+google-cloud-aiplatform = "^1.38.0"
+google-auth = "^2.23.4"
+google-auth-oauthlib = "^1.1.0"
+google-api-python-client = "^2.108.0"
+stripe = "^7.9.0"
+twilio = "^8.11.0"
+cryptography = "^41.0.7"
+httpx = "^0.26.0"
+python-jose = {extras = ["cryptography"], version = "^3.3.0"}
+passlib = {extras = ["bcrypt"], version = "^1.7.4"}
+python-multipart = "^0.0.6"
+redis = {extras = ["hiredis"], version = "^5.0.1"}
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^7.4.4"
+pytest-asyncio = "^0.23.3"
+pytest-cov = "^4.1.0"
+ruff = "^0.1.9"
+mypy = "^1.8.0"
+black = "^23.12.1"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
