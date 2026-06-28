@@ -22,7 +22,7 @@ FastAPI on Cloud Run
     ▼           ▼           ▼
  Gemini    Google Cal    Supabase
  (Vertex   API (per      (Postgres +
-  AI)      stylist)      storage))
+  AI)      stylist)      storage)
                 │
                 ▼
              Stripe Connect
