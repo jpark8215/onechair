@@ -13,7 +13,7 @@ COPY backend/pyproject.toml backend/poetry.lock* ./
 # Install poetry
 RUN pip install poetry && \
     poetry config virtualenvs.create false && \
-    poetry install --no-interaction --no-ansi
+    poetry install --no-interaction --no-ansi --no-root
 
 # Copy application code
 COPY backend/app ./app

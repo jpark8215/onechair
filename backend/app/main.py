@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.api.health import router as health_router
+from app.api.credentials import router as credentials_router
 
 app = FastAPI(
     title="OneChair API",
@@ -20,6 +21,7 @@ app.add_middleware(
 
 # Include routers
 app.include_router(health_router, prefix="/health", tags=["health"])
+app.include_router(credentials_router, prefix="/api", tags=["credentials"])
 
 
 @app.get("/")

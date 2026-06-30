@@ -11,7 +11,7 @@ Client SMS
 Twilio (inbound webhook)
     │
     ▼
-FastAPI on Cloud Run
+FastAPI (Hostinger VPS/Shared)
     ├── /webhooks/sms          ← main conversation loop
     ├── /webhooks/stripe       ← payment confirmations
     ├── /auth/google/callback  ← calendar OAuth
@@ -44,7 +44,6 @@ onechair/
 │   │   ├── services/ # Business logic
 │   │   └── webhooks/ # Webhook handlers
 │   ├── migrations/   # Alembic migrations
-│   ├── tests/        # Tests
 │   └── pyproject.toml
 ├── frontend/         # React dashboard
 │   ├── src/
@@ -53,10 +52,9 @@ onechair/
 │   │   └── lib/
 │   └── package.json
 ├── infra/            # Infrastructure configs
-│   ├── cloud-run/
-│   ├── terraform/    # (optional)
-│   └── docker/
-└── .env.example      # Environment variables template
+│   └── docker/       # Docker configs for local development
+├── .env.example      # Environment variables template
+└── DEPLOYMENT.md     # Hostinger deployment guide
 ```
 
 ## Getting Started
@@ -95,9 +93,26 @@ onechair/
 
 See `.env.example` for all required variables.
 
+## Local Testing with Webhooks
+
+For local development, use ngrok to test webhooks:
+
+```bash
+# Install ngrok from https://ngrok.com/download
+ngrok http 8000
+```
+
+Use the ngrok URL for:
+- `APP_URL` in `.env`
+- Twilio webhook URL
+- Stripe webhook URL
+- Google OAuth redirect URI
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for production deployment to Hostinger.
+
 ## Development Phases
 
-- **Phase 0**: Foundation (repo, DB, CI, Cloud Run skeleton)
+- **Phase 0**: Foundation (repo, DB, migrations)
 - **Phase 1**: Stylist Onboarding (auth, Google Calendar, Stripe Connect, Twilio)
 - **Phase 2**: AI Conversation Engine (SMS loop, Gemini, availability)
 - **Phase 3**: Payments & Confirmation (Stripe Checkout, webhook, calendar event)

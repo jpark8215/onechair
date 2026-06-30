@@ -1,0 +1,398 @@
+# Hostinger Deployment Guide
+
+This guide covers deploying OneChair to Hostinger (VPS or Shared Hosting).
+
+## Prerequisites
+
+- Hostinger VPS with SSH access (Docker deployment requires VPS)
+- Domain name configured in Hostinger
+- Supabase project (https://fcmsxbmbdnrssahzlnbf.supabase.co)
+
+## Option 1: Docker Deployment (Recommended)
+
+This is the cleanest approach - everything runs in Docker containers including PostgreSQL and Redis.
+
+### 1. SSH into your Hostinger VPS
+
+```bash
+ssh user@your-vps-ip
+```
+
+### 2. Install Docker and Docker Compose
+
+```bash
+sudo apt update
+sudo apt install -y docker.io docker-compose-plugin
+sudo systemctl start docker
+sudo systemctl enable docker
+```
+
+Add your user to docker group:
+```bash
+sudo usermod -aG docker $USER
+# Log out and back in for this to take effect
+```
+
+### 3. Clone repository
+
+```bash
+cd /var/www
+git clone <your-repo-url> onechair
+cd onechair
+```
+
+### 4. Configure environment
+
+```bash
+cp .env.example .env
+nano .env
+```
+
+Update the following variables:
+- `DATABASE_URL` - Use your Supabase connection string: `postgresql+asyncpg://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
+- `SUPABASE_URL` - `https://fcmsxbmbdnrssahzlnbf.supabase.co`
+- `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
+- `SUPABASE_ANON_KEY` - Your Supabase anon key
+- `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
+- `FRONTEND_URL` - Your domain
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar and Google Maps OAuth flows)
+- `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
+- `ENCRYPTION_KEY` - For encrypting stylist credentials in database
+
+**Note:** Individual stylists configure their own Google Calendar, Google Maps, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows and optional Twilio defaults.
+
+### 5. Build and start containers
+
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml up -d --build
+```
+
+### 6. Run database migrations
+
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml exec backend alembic upgrade head
+```
+
+### 7. Configure Nginx reverse proxy
+
+```bash
+sudo nano /etc/nginx/sites-available/onechair
+```
+
+Add this content:
+```nginx
+server {
+    listen 80;
+    server_name yourdomain.com www.yourdomain.com;
+
+    location / {
+        proxy_pass http://localhost:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Enable the site:
+```bash
+sudo ln -s /etc/nginx/sites-available/onechair /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl restart nginx
+```
+
+### 8. Set up SSL with Let's Encrypt
+
+```bash
+sudo apt install certbot python3-certbot-nginx
+sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
+```
+
+### 9. Docker management commands
+
+View logs:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml logs -f
+```
+
+Restart services:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml restart
+```
+
+Update and rebuild:
+```bash
+git pull
+docker compose -f infra/docker/docker-compose.prod.yml up -d --build
+```
+
+Stop services:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml down
+```
+
+## Option 2: Traditional VPS Deployment (Without Docker)
+
+This approach installs Python and dependencies directly on the server.
+
+### 1. SSH into your Hostinger VPS
+
+```bash
+ssh user@your-vps-ip
+```
+
+### 2. Install system dependencies
+
+```bash
+sudo apt update
+sudo apt install -y python3.11 python3-pip python3-venv postgresql-client nginx
+```
+
+### 3. Clone repository
+
+```bash
+cd /var/www
+git clone <your-repo-url> onechair
+cd onechair
+```
+
+### 4. Set up Python virtual environment
+
+```bash
+python3.11 -m venv venv
+source venv/bin/activate
+pip install --upgrade pip
+pip install poetry
+```
+
+### 5. Install dependencies
+
+```bash
+cd backend
+poetry install
+```
+
+### 6. Configure environment
+
+```bash
+cp .env.example .env
+nano .env
+```
+
+Update the following variables:
+- `DATABASE_URL` - Use your Supabase connection string: `postgresql+asyncpg://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
+- `SUPABASE_URL` - `https://fcmsxbmbdnrssahzlnbf.supabase.co`
+- `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
+- `SUPABASE_ANON_KEY` - Your Supabase anon key
+- `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
+- `FRONTEND_URL` - Your domain
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar and Google Maps OAuth flows)
+- `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
+- `ENCRYPTION_KEY` - For encrypting stylist credentials in database
+
+**Note:** Individual stylists configure their own Google Calendar, Google Maps, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows and optional Twilio defaults.
+
+### 7. Run database migrations
+
+```bash
+alembic upgrade head
+```
+
+### 8. Install and configure Gunicorn
+
+```bash
+pip install gunicorn
+```
+
+Create systemd service file:
+```bash
+sudo nano /etc/systemd/system/onechair.service
+```
+
+Add this content:
+```ini
+[Unit]
+Description=OneChair API
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/onechair/backend
+Environment="PATH=/var/www/onechair/venv/bin"
+ExecStart=/var/www/onechair/venv/bin/gunicorn app.main:app --workers 3 --bind unix:onechair.sock
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Start the service:
+```bash
+sudo systemctl start onechair
+sudo systemctl enable onechair
+```
+
+### 9. Configure Nginx
+
+```bash
+sudo nano /etc/nginx/sites-available/onechair
+```
+
+Add this content:
+```nginx
+server {
+    listen 80;
+    server_name yourdomain.com www.yourdomain.com;
+
+    location / {
+        proxy_pass http://unix:/var/www/onechair/backend/onechair.sock;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Enable the site:
+```bash
+sudo ln -s /etc/nginx/sites-available/onechair /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl restart nginx
+```
+
+### 10. Set up SSL with Let's Encrypt
+
+```bash
+sudo apt install certbot python3-certbot-nginx
+sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
+```
+
+## Option 3: Shared Hosting (cPanel)
+
+### 1. Upload files
+
+Use File Manager or FTP to upload the `backend` folder to `public_html`.
+
+### 2. Set up Python application
+
+1. Go to cPanel > Setup Python App
+2. Create application:
+   - Python version: 3.11
+   - Application root: `onechair`
+   - Application URL: `/`
+   - Application startup file: `app/main.py`
+   - Application entry point: `app:app`
+
+### 3. Install dependencies
+
+In the Python App setup, add requirements from `pyproject.toml` or use the terminal:
+```bash
+cd ~/onechair
+pip install poetry
+poetry install
+```
+
+### 4. Configure environment
+
+Create `.env` file in the application directory with your variables.
+
+### 5. Run migrations
+
+```bash
+alembic upgrade head
+```
+
+### 6. Configure webhooks
+
+For Twilio and Stripe webhooks, you'll need to set up the URLs:
+- Twilio SMS webhook: `https://yourdomain.com/webhooks/sms`
+- Stripe webhook: `https://yourdomain.com/webhooks/stripe`
+
+## Localhost Testing
+
+For local development, you can test webhooks using ngrok:
+
+```bash
+# Install ngrok
+# Windows: Download from https://ngrok.com/download
+
+# Start ngrok
+ngrok http 8000
+
+# Use the ngrok URL for:
+# - APP_URL in .env
+# - Twilio webhook URL
+# - Stripe webhook URL
+# - Google OAuth redirect URI
+```
+
+## Webhook Configuration
+
+### Twilio
+
+1. Go to Twilio Console > Messaging > Settings
+2. Set webhook URL to: `https://yourdomain.com/webhooks/sms`
+3. For local testing: use ngrok URL
+
+### Stripe
+
+1. Go to Stripe Dashboard > Developers > Webhooks
+2. Add endpoint: `https://yourdomain.com/webhooks/stripe`
+3. Copy the webhook secret to `STRIPE_WEBHOOK_SECRET` in `.env`
+
+### Google OAuth
+
+1. Go to Google Cloud Console > Credentials
+2. Add authorized redirect URI: `https://yourdomain.com/auth/google/callback`
+3. For local testing: use ngrok URL
+
+## Troubleshooting
+
+### Docker deployment
+
+Check container status:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml ps
+```
+
+View logs:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml logs -f backend
+```
+
+Restart services:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml restart
+```
+
+Rebuild after code changes:
+```bash
+docker compose -f infra/docker/docker-compose.prod.yml up -d --build
+```
+
+### Traditional VPS deployment
+
+Check service status:
+```bash
+sudo systemctl status onechair
+```
+
+View logs:
+```bash
+sudo journalctl -u onechair -f
+```
+
+Restart service:
+```bash
+sudo systemctl restart onechair
+```
+
+### Common to both
+
+Check Nginx errors:
+```bash
+sudo tail -f /var/log/nginx/error.log
+```

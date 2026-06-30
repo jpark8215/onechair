@@ -18,8 +18,6 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str
     GOOGLE_REDIRECT_URI: str
     
-    # Google Maps
-    GOOGLE_MAPS_API_KEY: str
     
     # Supabase
     SUPABASE_URL: str
@@ -27,16 +25,14 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     SUPABASE_ANON_KEY: str
     
-    # Stripe
-    STRIPE_SECRET_KEY: str
-    STRIPE_WEBHOOK_SECRET: str
+    # Stripe Connect (platform-level)
     STRIPE_CLIENT_ID: str
-    STRIPE_PUBLISHABLE_KEY: str
+    STRIPE_PLATFORM_SECRET_KEY: str
     
-    # Twilio
-    TWILIO_ACCOUNT_SID: str
-    TWILIO_AUTH_TOKEN: str
-    TWILIO_MESSAGING_SERVICE_SID: str
+    # Twilio (optional platform-level defaults)
+    TWILIO_ACCOUNT_SID: Optional[str] = None
+    TWILIO_AUTH_TOKEN: Optional[str] = None
+    TWILIO_MESSAGING_SERVICE_SID: Optional[str] = None
     
     # Redis
     REDIS_URL: Optional[str] = None
