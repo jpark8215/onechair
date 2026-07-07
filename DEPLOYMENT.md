@@ -67,11 +67,12 @@ Update the following variables:
 docker compose -f infra/docker/docker-compose.prod.yml up -d --build
 ```
 
-### 6. Run database migrations
+### 6. Set up database schema
 
-```bash
-docker compose -f infra/docker/docker-compose.prod.yml exec backend alembic upgrade head
-```
+Run the Supabase schema SQL file in your Supabase project:
+1. Go to Supabase Dashboard → SQL Editor
+2. Open `supabase_schema.sql` from the repository
+3. Execute the SQL to create all tables
 
 ### 7. Configure Nginx reverse proxy
 
@@ -193,11 +194,12 @@ Update the following variables:
 
 **Note:** Individual stylists configure their own Google Calendar, Google Maps, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows and optional Twilio defaults.
 
-### 7. Run database migrations
+### 7. Set up database schema
 
-```bash
-alembic upgrade head
-```
+Run the Supabase schema SQL file in your Supabase project:
+1. Go to Supabase Dashboard → SQL Editor
+2. Open `supabase_schema.sql` from the repository
+3. Execute the SQL to create all tables
 
 ### 8. Install and configure Gunicorn
 
@@ -299,11 +301,12 @@ poetry install
 
 Create `.env` file in the application directory with your variables.
 
-### 5. Run migrations
+### 5. Set up database schema
 
-```bash
-alembic upgrade head
-```
+Run the Supabase schema SQL file in your Supabase project:
+1. Go to Supabase Dashboard → SQL Editor
+2. Open `supabase_schema.sql` from the repository
+3. Execute the SQL to create all tables
 
 ### 6. Configure webhooks
 

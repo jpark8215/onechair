@@ -13,6 +13,7 @@ class Conversation(Base):
     stylist_id = Column(UUID(as_uuid=True), nullable=False, index=True)
     channel = Column(String, default="sms")
     customer_phone = Column(String, nullable=False, index=True)
+    customer_zip = Column(String, nullable=True)
     state = Column(String, nullable=False, default="INIT")
     collected = Column(JSON, nullable=False, default=dict)
     history = Column(JSON, nullable=False, default=list)

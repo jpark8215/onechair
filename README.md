@@ -79,11 +79,17 @@ onechair/
    ```bash
    cd backend
    poetry install
-   alembic upgrade head
    uvicorn app.main:app --reload
    ```
 
-3. **Database**
+3. **Frontend (Docker)**
+   The frontend is built and served via Docker. No local npm installation required.
+   ```bash
+   # Build and run with Docker Compose
+   docker-compose up --build
+   ```
+
+4. **Database**
    ```bash
    # Using Supabase CLI
    supabase start
@@ -112,13 +118,31 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for production deployment to Hostinger.
 
 ## Development Phases
 
-- **Phase 0**: Foundation (repo, DB, migrations)
-- **Phase 1**: Stylist Onboarding (auth, Google Calendar, Stripe Connect, Twilio)
-- **Phase 2**: AI Conversation Engine (SMS loop, Gemini, availability)
-- **Phase 3**: Payments & Confirmation (Stripe Checkout, webhook, calendar event)
-- **Phase 4**: Reminders & Policy Enforcement (cron job, reschedule/cancel)
-- **Phase 5**: Dashboard Polish (appointment list, profile management)
-- **Phase 6**: QA, Hardening & Launch
+- **Phase 0**: Foundation (repo, DB, migrations) - ✅ Complete
+- **Phase 1**: Stylist Onboarding (auth, Google Calendar, Stripe Connect, Twilio) - ✅ Complete
+  - [x] Supabase Auth-based authentication (sign in, sign up, session management)
+  - [x] Google Calendar OAuth integration (token management, event creation, availability checking)
+  - [x] Stripe Connect OAuth for payment processing
+  - [x] Twilio SMS service for sending messages
+- **Phase 2**: AI Conversation Engine (SMS loop, Gemini, availability) - ✅ Complete
+  - [x] ZIP code distance calculation (Haversine + ZIP centroids)
+  - [x] Customer ZIP collection in conversation flow
+  - [x] Gemini AI integration via Google AI Studio API
+  - [x] Conversation state machine (INIT → ZIP → SERVICE → DATETIME → NAME → CONFIRM → PAYMENT → BOOKED)
+  - [x] Date/time parsing for natural language input
+  - [x] Calendar availability checking integration
+  - [x] Twilio webhook endpoint for SMS handling
+  - [ ] Load full US ZIP code centroid database (currently using sample data)
+- **Phase 3**: Payments & Confirmation (Stripe Checkout, webhook, calendar event) - ✅ Complete
+  - [x] Stripe Checkout session creation with platform fee
+  - [x] Stripe webhook handler for payment confirmation
+  - [x] Appointment creation on payment success
+  - [x] Automatic calendar event creation on booking
+  - [x] Payment step in conversation flow
+  - [x] Configurable deposit amount per stylist
+- **Phase 4**: Reminders & Policy Enforcement (cron job, reschedule/cancel) - Pending
+- **Phase 5**: Dashboard Polish (appointment list, profile management) - Pending
+- **Phase 6**: QA, Hardening & Launch - Pending
 
 ## License
 

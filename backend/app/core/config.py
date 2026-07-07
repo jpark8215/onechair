@@ -8,9 +8,8 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     ENCRYPTION_KEY: str
     
-    # Google Cloud / Gemini
-    GOOGLE_CLOUD_PROJECT: str
-    GOOGLE_APPLICATION_CREDENTIALS: Optional[str] = None
+    # Google AI Studio / Gemini
+    GOOGLE_AI_STUDIO_API_KEY: str
     GEMINI_MODEL: str = "gemini-1.5-pro"
     
     # Google OAuth
@@ -28,6 +27,7 @@ class Settings(BaseSettings):
     # Stripe Connect (platform-level)
     STRIPE_CLIENT_ID: str
     STRIPE_PLATFORM_SECRET_KEY: str
+    STRIPE_WEBHOOK_SECRET: str
     
     # Twilio (optional platform-level defaults)
     TWILIO_ACCOUNT_SID: Optional[str] = None
@@ -36,10 +36,6 @@ class Settings(BaseSettings):
     
     # Redis
     REDIS_URL: Optional[str] = None
-    
-    # Cloud Run
-    CLOUD_RUN_PROJECT_ID: Optional[str] = None
-    CLOUD_RUN_REGION: Optional[str] = "us-central1"
     
     class Config:
         env_file = ".env"

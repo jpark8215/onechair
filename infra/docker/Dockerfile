@@ -17,8 +17,6 @@ RUN pip install poetry && \
 
 # Copy application code
 COPY backend/app ./app
-COPY backend/alembic.ini ./alembic.ini
-COPY backend/migrations ./migrations
 
 # Expose port
 EXPOSE 8000
