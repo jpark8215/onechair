@@ -22,7 +22,7 @@ async def get_stripe_oauth_url():
         "client_id": settings.STRIPE_CLIENT_ID,
         "response_type": "code",
         "scope": "read_write",
-        "redirect_uri": f"{settings.APP_URL}/api/auth/stripe/callback"
+        "redirect_uri": f"{settings.FRONTEND_URL}/auth/stripe/callback",
     }
     
     oauth_url = f"https://connect.stripe.com/oauth/authorize?{urlencode(params)}"

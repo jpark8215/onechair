@@ -2,27 +2,36 @@
 
 An automated SMS booking system powered by AI that lets stylists receive appointment requests via text message.
 
+## How it works
+
+1. **Stylist signs up** via the dashboard and completes onboarding (profile, location, services).
+2. **Stylist connects integrations** in the dashboard: Twilio (SMS), Stripe (deposits), Google Calendar (optional).
+3. **Client texts the stylist's Twilio number** and is guided through booking via SMS.
+4. **Client shares their ZIP code** — saved on the conversation and used to calculate distance from the stylist's business location.
+5. **Client confirms and pays a deposit** — appointment is created and added to Google Calendar.
+
 ## Architecture
 
 ```
 Client SMS
     │
     ▼
-Twilio (inbound webhook)
+Twilio (inbound webhook → /api/webhooks/sms/{stylist_id})
     │
     ▼
-FastAPI (Hostinger VPS/Shared)
-    ├── /webhooks/sms          ← main conversation loop
-    ├── /webhooks/stripe       ← payment confirmations
-    ├── /auth/google/callback  ← calendar OAuth
-    ├── /auth/stripe/callback  ← Stripe Connect OAuth
-    └── /api/...               ← dashboard API
+FastAPI backend
+    ├── /api/webhooks/sms/{stylist_id}   ← SMS conversation loop
+    ├── /api/webhooks/stripe             ← payment confirmations
+    ├── /api/stylists/me                 ← profile & location setup
+    ├── /api/auth/google/...             ← calendar OAuth
+    ├── /api/auth/stripe/...             ← Stripe Connect OAuth
+    └── /api/...                         ← dashboard API
 
     │           │           │
     ▼           ▼           ▼
  Gemini    Google Cal    Supabase
- (Vertex   API (per      (Postgres +
-  AI)      stylist)      storage)
+ (AI       API (per      (Postgres +
+ Studio)   stylist)      Auth)
                 │
                 ▼
              Stripe Connect
@@ -39,110 +48,111 @@ onechair/
 ├── backend/          # FastAPI application
 │   ├── app/
 │   │   ├── api/      # API endpoints
-│   │   ├── core/     # Configuration, security
-│   │   ├── models/   # Database models
+│   │   ├── core/     # Configuration, security, database
+│   │   ├── models/   # SQLAlchemy models
 │   │   ├── services/ # Business logic
-│   │   └── webhooks/ # Webhook handlers
-│   ├── migrations/   # Alembic migrations
+│   │   └── webhooks/ # SMS handler
 │   └── pyproject.toml
-├── frontend/         # React dashboard
+├── frontend/         # React dashboard (stylist setup & appointments)
 │   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   └── lib/
+│   │   ├── lib/      # API client
+│   │   └── pages/    # Login, onboarding, dashboard
 │   └── package.json
-├── infra/            # Infrastructure configs
-│   └── docker/       # Docker configs for local development
-├── .env.example      # Environment variables template
-└── DEPLOYMENT.md     # Hostinger deployment guide
+├── infra/docker/     # Docker Compose for local dev
+├── supabase_schema.sql
+├── .env.example
+└── DEPLOYMENT.md
 ```
 
 ## Getting Started
 
 ### Prerequisites
 
-- Python 3.11+
-- Supabase account
-- Google Cloud project with Vertex AI enabled
+- Python 3.11+, Poetry
+- Node 18+ (for local frontend dev) or Docker
+- Supabase project (Auth + Postgres)
+- Google AI Studio API key (Gemini)
+- Google OAuth credentials (Calendar)
 - Twilio account
-- Stripe account
+- Stripe Connect platform account
 
 ### Local Development
 
-1. **Clone and setup environment**
+1. **Environment**
    ```bash
    cp .env.example .env
-   # Fill in your environment variables
+   # Fill in Supabase, Stripe, Google, Twilio, and generate ENCRYPTION_KEY:
+   # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
    ```
 
-2. **Backend setup**
+2. **Database** — run `supabase_schema.sql` in your Supabase SQL Editor.
+
+3. **Backend**
    ```bash
    cd backend
    poetry install
-   uvicorn app.main:app --reload
+   poetry run uvicorn app.main:app --reload --app-dir .
    ```
 
-3. **Frontend (Docker)**
-   The frontend is built and served via Docker. No local npm installation required.
+4. **Frontend**
    ```bash
-   # Build and run with Docker Compose
-   docker-compose up --build
+   cd frontend
+   npm install
+   npm run dev
    ```
+   Or via Docker: `docker compose -f infra/docker/docker-compose.yml up --build`
 
-4. **Database**
-   ```bash
-   # Using Supabase CLI
-   supabase start
-   ```
+### Stylist setup flow (dashboard)
 
-## Environment Variables
+After sign-up, stylists complete onboarding then configure:
 
-See `.env.example` for all required variables.
+| Setting | Where |
+|---------|-------|
+| Name, phone, city, business ZIP, services, deposit | Onboarding form |
+| Service radius (miles) | Dashboard → Setup → Location |
+| Twilio Account SID, Auth Token, phone number | Dashboard → Setup → Twilio |
+| Stripe Connect | Dashboard → Setup → Connect Stripe |
+| Google Calendar | Dashboard → Setup → Connect Google Calendar |
+
+Each stylist gets a unique SMS webhook URL shown in the dashboard:
+`{APP_URL}/api/webhooks/sms/{stylist_id}` — configure this in Twilio.
+
+### Client ZIP code flow (SMS)
+
+During booking, the AI asks for the client's ZIP code. It is stored on `conversations.customer_zip` and used with the stylist's business coordinates to calculate distance. Clients outside the stylist's configured service radius are politely declined.
 
 ## Local Testing with Webhooks
 
-For local development, use ngrok to test webhooks:
-
 ```bash
-# Install ngrok from https://ngrok.com/download
 ngrok http 8000
 ```
 
 Use the ngrok URL for:
+- Twilio webhook: `https://<ngrok>/api/webhooks/sms/{stylist_id}`
+- Stripe webhook: `https://<ngrok>/api/webhooks/stripe`
 - `APP_URL` in `.env`
-- Twilio webhook URL
-- Stripe webhook URL
-- Google OAuth redirect URI
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for production deployment to Hostinger.
+OAuth redirects go to the frontend (`FRONTEND_URL/auth/google/callback` and `/auth/stripe/callback`).
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for production deployment.
 
 ## Development Phases
 
-- **Phase 0**: Foundation (repo, DB, migrations) - ✅ Complete
-- **Phase 1**: Stylist Onboarding (auth, Google Calendar, Stripe Connect, Twilio) - ✅ Complete
-  - [x] Supabase Auth-based authentication (sign in, sign up, session management)
-  - [x] Google Calendar OAuth integration (token management, event creation, availability checking)
-  - [x] Stripe Connect OAuth for payment processing
-  - [x] Twilio SMS service for sending messages
-- **Phase 2**: AI Conversation Engine (SMS loop, Gemini, availability) - ✅ Complete
-  - [x] ZIP code distance calculation (Haversine + ZIP centroids)
-  - [x] Customer ZIP collection in conversation flow
-  - [x] Gemini AI integration via Google AI Studio API
-  - [x] Conversation state machine (INIT → ZIP → SERVICE → DATETIME → NAME → CONFIRM → PAYMENT → BOOKED)
-  - [x] Date/time parsing for natural language input
-  - [x] Calendar availability checking integration
-  - [x] Twilio webhook endpoint for SMS handling
-  - [ ] Load full US ZIP code centroid database (currently using sample data)
-- **Phase 3**: Payments & Confirmation (Stripe Checkout, webhook, calendar event) - ✅ Complete
-  - [x] Stripe Checkout session creation with platform fee
-  - [x] Stripe webhook handler for payment confirmation
-  - [x] Appointment creation on payment success
-  - [x] Automatic calendar event creation on booking
-  - [x] Payment step in conversation flow
-  - [x] Configurable deposit amount per stylist
-- **Phase 4**: Reminders & Policy Enforcement (cron job, reschedule/cancel) - Pending
-- **Phase 5**: Dashboard Polish (appointment list, profile management) - Pending
-- **Phase 6**: QA, Hardening & Launch - Pending
+- **Phase 0**: Foundation — ✅ Complete
+- **Phase 1**: Stylist onboarding & dashboard setup — 🔄 In progress
+  - [x] Supabase Auth (sign in, sign up)
+  - [x] Stylist profile creation API
+  - [x] Dashboard setup UI (location, Twilio, Stripe, Calendar)
+  - [x] OAuth callback pages (frontend)
+- **Phase 2**: AI Conversation Engine — ✅ Mostly complete
+  - [x] Customer ZIP collection & distance check
+  - [x] Conversation state machine
+  - [x] Gemini fallback responses
+  - [ ] Full US ZIP centroid database
+- **Phase 3**: Payments & Confirmation — ✅ Complete
+- **Phase 4**: Reminders & Policy Enforcement — Pending
+- **Phase 5**: Dashboard polish — Pending
+- **Phase 6**: QA, Hardening & Launch — Pending
 
 ## License
 

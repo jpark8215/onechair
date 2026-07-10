@@ -13,7 +13,6 @@ router = APIRouter()
 
 class AppointmentUpdate(BaseModel):
     status: Optional[str] = None
-    notes: Optional[str] = None
 
 
 class AppointmentReschedule(BaseModel):
@@ -99,11 +98,7 @@ async def update_appointment(
     
     if update_data.status:
         appointment.status = update_data.status
-    
-    if update_data.notes:
-        appointment.notes = update_data.notes
-    
-    appointment.updated_at = datetime.utcnow()
+
     db.commit()
     db.refresh(appointment)
     
@@ -135,8 +130,7 @@ async def reschedule_appointment(
     appointment.start_time = reschedule_data.new_start_time
     appointment.end_time = reschedule_data.new_end_time
     appointment.status = "rescheduled"
-    appointment.updated_at = datetime.utcnow()
-    
+
     db.commit()
     db.refresh(appointment)
     
@@ -164,7 +158,6 @@ async def cancel_appointment(
         )
     
     appointment.status = "cancelled"
-    appointment.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(appointment)
     

@@ -2,6 +2,9 @@
 Twilio service for sending SMS messages.
 """
 import httpx
+import hmac
+import hashlib
+import base64
 from app.core.config import settings
 from app.core.security import decrypt_token
 from app.models.stylist import Stylist
@@ -94,6 +97,46 @@ class TwilioService:
             
             response.raise_for_status()
             return response.json()
+
+    def verify_webhook_signature(
+        self,
+        url: str,
+        form_data: dict,
+        signature: str,
+        auth_token: str
+    ) -> bool:
+        """
+        Verify Twilio webhook signature.
+        
+        Args:
+            url: The full URL of the webhook endpoint
+            form_data: Dictionary of form data from the request
+            signature: The X-Twilio-Signature header value
+            auth_token: The Twilio auth token
+            
+        Returns:
+            True if signature is valid, False otherwise
+        """
+        # Sort form data by key
+        sorted_data = sorted(form_data.items())
+        
+        # Build the data string
+        data_string = url
+        for key, value in sorted_data:
+            data_string += key + value
+        
+        # Compute HMAC-SHA1
+        computed_signature = hmac.new(
+            auth_token.encode('utf-8'),
+            data_string.encode('utf-8'),
+            hashlib.sha1
+        ).digest()
+        
+        # Base64 encode
+        computed_signature_b64 = base64.b64encode(computed_signature).decode('utf-8')
+        
+        # Compare signatures
+        return hmac.compare_digest(computed_signature_b64, signature)
 
 
 # Global instance

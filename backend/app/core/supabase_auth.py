@@ -1,6 +1,8 @@
 """
 Supabase authentication dependencies for FastAPI endpoints.
 """
+from dataclasses import dataclass
+
 from fastapi import Header, HTTPException, status, Depends
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -10,79 +12,69 @@ from supabase import create_client, Client
 from typing import Optional
 
 
-# Initialize Supabase client
 supabase: Client = create_client(
     settings.SUPABASE_URL,
     settings.SUPABASE_SERVICE_ROLE_KEY
 )
 
 
-async def get_current_stylist(
-    authorization: Optional[str] = Header(None),
-    db: Session = Depends(get_db)
-) -> Stylist:
-    """
-    Get the current authenticated stylist from Supabase auth token.
-    
-    Args:
-        authorization: Authorization header with Bearer token
-        db: Database session
-        
-    Returns:
-        Stylist model instance
-        
-    Raises:
-        HTTPException: If authentication fails
-    """
+@dataclass
+class AuthUser:
+    id: str
+    email: str
+
+
+def _extract_bearer_token(authorization: Optional[str]) -> str:
     if not authorization:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authorization header missing"
+            detail="Authorization header missing",
         )
-    
     if not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authorization header format"
+            detail="Invalid authorization header format",
         )
-    
-    token = authorization.replace("Bearer ", "")
-    
+    return authorization.replace("Bearer ", "")
+
+
+def verify_supabase_token(token: str) -> AuthUser:
     try:
-        # Verify token with Supabase
         user = supabase.auth.get_user(token)
-        
-        if not user or not user.user:
+        if not user or not user.user or not user.user.email:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired token"
+                detail="Invalid or expired token",
             )
-        
-        # Get stylist by email from Supabase user
-        stylist = db.query(Stylist).filter(
-            Stylist.email == user.user.email
-        ).first()
-        
-        if not stylist:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Stylist not found"
-            )
-        
-        return stylist
-        
+        return AuthUser(id=user.user.id, email=user.user.email)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Authentication failed: {str(e)}"
+            detail=f"Authentication failed: {str(e)}",
         )
 
 
-async def get_current_active_stylist(
-    current_stylist: Stylist = Depends(get_current_stylist)
+async def get_auth_user(authorization: Optional[str] = Header(None)) -> AuthUser:
+    token = _extract_bearer_token(authorization)
+    return verify_supabase_token(token)
+
+
+async def get_current_stylist(
+    auth_user: AuthUser = Depends(get_auth_user),
+    db: Session = Depends(get_db),
 ) -> Stylist:
-    """
-    Get the current active stylist (additional check if needed).
-    Currently just returns the stylist, but can be extended for status checks.
-    """
+    stylist = db.query(Stylist).filter(Stylist.email == auth_user.email).first()
+    if not stylist:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Stylist profile not found. Complete onboarding first.",
+        )
+    return stylist
+
+
+async def get_current_active_stylist(
+    current_stylist: Stylist = Depends(get_current_stylist),
+) -> Stylist:
     return current_stylist

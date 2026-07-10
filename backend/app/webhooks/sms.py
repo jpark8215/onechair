@@ -97,11 +97,11 @@ async def process_conversation_state(
     elif state == "CONFIRMING":
         return await handle_confirmation(conversation, user_message, stylist, db)
     
-    elif state == "COLLECTING_PAYMENT":
-        return await handle_payment_collection(conversation, user_message, stylist, db)
-    
     elif state == "OUT_OF_SERVICE_AREA":
         return await handle_out_of_service(conversation, user_message, stylist, db)
+    
+    elif state == "AWAITING_PAYMENT_CONFIRMATION":
+        return await handle_awaiting_payment(conversation, user_message, stylist, db)
     
     else:
         # Use AI for general conversation
@@ -137,11 +137,15 @@ async def handle_zip_collection(
             zip_code
         )
         
-        if distance and distance > 30:
+        service_radius = (stylist.policies or {}).get("service_radius_miles", 30)
+        if distance and distance > service_radius:
             conversation.state = "OUT_OF_SERVICE_AREA"
             conversation.collected["distance_miles"] = distance
             db.commit()
-            return f"You're {distance:.1f} miles away, which is outside our 30-mile service area. Would you like to update your ZIP code?"
+            return (
+                f"You're {distance:.1f} miles away, which is outside our "
+                f"{service_radius}-mile service area. Would you like to update your ZIP code?"
+            )
         
         conversation.collected["distance_miles"] = distance
         conversation.collected["zip_code"] = zip_code
@@ -244,18 +248,50 @@ async def handle_confirmation(
 ) -> str:
     """Handle booking confirmation."""
     if user_message.lower() in ["yes", "y", "confirm", "confirmed"]:
-        # Move to payment step
-        conversation.state = "COLLECTING_PAYMENT"
-        db.commit()
+        # Check if stylist has Stripe connected
+        if not stylist.stripe_account_id or not stylist.stripe_onboarded:
+            # Fallback: skip payment if Stripe not connected
+            conversation.state = "BOOKED"
+            db.commit()
+            return "Payment system not configured. Your appointment is confirmed! You'll receive a confirmation shortly."
         
-        # Use stylist's configured deposit amount
+        # Create Stripe Checkout session immediately
+        from app.services.stripe import stripe_service
+        from app.services.twilio import twilio_service
+        
         deposit_amount = stylist.default_deposit_amount
         deposit_dollars = deposit_amount / 100
         
         # Store deposit amount
         conversation.collected["deposit_amount_cents"] = deposit_amount
         
-        return f"Great! To confirm your appointment, a ${deposit_dollars:.2f} deposit is required. I'll send you a payment link shortly. Please complete the payment to finalize your booking."
+        try:
+            # Create checkout session with conversation_id in metadata
+            session = stripe_service.create_checkout_session(
+                stylist_stripe_account_id=stylist.stripe_account_id,
+                amount=deposit_amount,
+                metadata={"conversation_id": str(conversation.id)}
+            )
+            
+            # Send payment link via SMS
+            payment_link = session.url
+            await twilio_service.send_sms(
+                to_number=conversation.customer_phone,
+                message=f"Complete your ${deposit_dollars:.2f} deposit payment here: {payment_link}",
+                stylist=stylist
+            )
+            
+            conversation.state = "AWAITING_PAYMENT_CONFIRMATION"
+            conversation.collected["stripe_session_id"] = session.id
+            db.commit()
+            
+            return "I've sent you a payment link. Please complete the deposit to confirm your appointment."
+            
+        except Exception as e:
+            # If Stripe fails, skip payment for now
+            conversation.state = "BOOKED"
+            db.commit()
+            return f"Payment system error: {str(e)}. Your appointment is confirmed! You'll receive a confirmation shortly."
     
     elif user_message.lower() in ["no", "n", "change"]:
         conversation.state = "COLLECTING_DATETIME"
@@ -267,53 +303,14 @@ async def handle_confirmation(
         return "Please reply YES to confirm or NO to change your appointment."
 
 
-async def handle_payment_collection(
+async def handle_awaiting_payment(
     conversation: Conversation,
     user_message: str,
     stylist: Stylist,
     db: Session
 ) -> str:
-    """Handle payment collection state."""
-    # Check if stylist has Stripe connected
-    if not stylist.stripe_account_id or not stylist.stripe_onboarded:
-        # Fallback: skip payment if Stripe not connected
-        conversation.state = "BOOKED"
-        db.commit()
-        return "Payment system not configured. Your appointment is confirmed! You'll receive a confirmation shortly."
-    
-    # Create Stripe Checkout session
-    from app.services.stripe import stripe_service
-    from app.services.twilio import twilio_service
-    
-    deposit_amount = conversation.collected.get("deposit_amount_cents", stylist.default_deposit_amount)
-    
-    try:
-        # Create checkout session with conversation_id in metadata
-        session = stripe_service.create_checkout_session(
-            stylist_stripe_account_id=stylist.stripe_account_id,
-            amount=deposit_amount,
-            metadata={"conversation_id": str(conversation.id)}
-        )
-        
-        # Send payment link via SMS
-        payment_link = session.url
-        await twilio_service.send_sms(
-            to_number=conversation.customer_phone,
-            message=f"Complete your deposit payment here: {payment_link}",
-            stylist=stylist
-        )
-        
-        conversation.state = "AWAITING_PAYMENT_CONFIRMATION"
-        conversation.collected["stripe_session_id"] = session.id
-        db.commit()
-        
-        return "I've sent you a payment link. Please complete the deposit to confirm your appointment."
-        
-    except Exception as e:
-        # If Stripe fails, skip payment for now
-        conversation.state = "BOOKED"
-        db.commit()
-        return f"Payment system error: {str(e)}. Your appointment is confirmed! You'll receive a confirmation shortly."
+    """Handle messages while waiting for payment confirmation."""
+    return "Please complete the payment using the link I sent you to confirm your appointment. Let me know once you've paid or if you need help."
 
 
 async def handle_out_of_service(

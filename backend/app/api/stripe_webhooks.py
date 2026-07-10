@@ -6,6 +6,7 @@ from app.services.stripe import stripe_service
 from app.models.appointment import Appointment
 from app.models.conversation import Conversation
 from app.models.stylist import Stylist
+from app.models.webhook_log import WebhookLog
 from app.services.google_calendar import google_calendar_service
 from datetime import datetime, timedelta
 from app.core.security import decrypt_token
@@ -40,11 +41,45 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
             detail=f"Invalid webhook signature: {e}"
         )
     
+    # Check idempotency - prevent duplicate processing
+    event_id = event.get("id")
+    if event_id:
+        existing_log = db.query(WebhookLog).filter(
+            WebhookLog.webhook_type == "stripe",
+            WebhookLog.webhook_id == event_id
+        ).first()
+        
+        if existing_log:
+            # Already processed, return success
+            return {"status": "success", "message": "Webhook already processed"}
+        
+        # Log the webhook for idempotency
+        webhook_log = WebhookLog(
+            webhook_type="stripe",
+            webhook_id=event_id,
+            processed="processing"
+        )
+        db.add(webhook_log)
+        db.commit()
+    
     # Handle the event
-    if event["type"] == "checkout.session.completed":
-        await handle_checkout_session_completed(event["data"]["object"], db)
-    elif event["type"] == "payment_intent.succeeded":
-        await handle_payment_intent_succeeded(event["data"]["object"], db)
+    try:
+        if event["type"] == "checkout.session.completed":
+            await handle_checkout_session_completed(event["data"]["object"], db)
+        elif event["type"] == "payment_intent.succeeded":
+            await handle_payment_intent_succeeded(event["data"]["object"], db)
+        
+        # Mark as processed
+        if event_id:
+            webhook_log.processed = "completed"
+            db.commit()
+    except Exception as e:
+        # Mark as failed
+        if event_id:
+            webhook_log.processed = "failed"
+            webhook_log.error_message = str(e)
+            db.commit()
+        raise
     
     return {"status": "success"}
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../supabase'
 import { useNavigate } from 'react-router-dom'
+import { apiGet } from '../lib/api'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -22,8 +23,12 @@ export default function Login() {
 
       if (error) throw error
 
-      // Redirect to dashboard on success
-      navigate('/dashboard')
+      try {
+        await apiGet('/api/stylists/me')
+        navigate('/dashboard')
+      } catch {
+        navigate('/onboarding')
+      }
     } catch (err: any) {
       setError(err.message)
     } finally {

@@ -1,32 +1,55 @@
 import math
+import os
 from typing import Optional, Tuple
 
-# Basic ZIP code centroid database (sample - should be expanded with full dataset)
-# Format: ZIP -> (lat, lng)
-# This is a minimal sample. In production, load from a CSV file or database.
-ZIP_CENTROIDS = {
-    "60601": (41.8827, -87.6275),  # Chicago, IL
-    "60602": (41.8827, -87.6275),
-    "60603": (41.8827, -87.6275),
-    "60604": (41.8827, -87.6275),
-    "60605": (41.8827, -87.6275),
-    "60606": (41.8827, -87.6275),
-    "60607": (41.8827, -87.6275),
-    "60608": (41.8827, -87.6275),
-    "60610": (41.8827, -87.6275),
-    "60611": (41.8827, -87.6275),
-    "10001": (40.7505, -73.9934),  # New York, NY
-    "10002": (40.7150, -73.9860),
-    "10003": (40.7290, -73.9850),
-    "90210": (34.0901, -118.4065),  # Beverly Hills, CA
-    "90211": (34.0901, -118.4065),
-    "33101": (25.7617, -80.1918),  # Miami, FL
-    "33102": (25.7617, -80.1918),
-    "77001": (29.7604, -95.3698),  # Houston, TX
-    "77002": (29.7604, -95.3698),
-    "90001": (33.9739, -118.2472),  # Los Angeles, CA
-    "90002": (33.9739, -118.2472),
-}
+# Load ZIP centroids from TSV file
+ZIP_CENTROIDS = {}
+
+# Try to load from data file
+_data_file_path = os.path.join(os.path.dirname(__file__), "..", "data", "us_zip_codes.tsv")
+if os.path.exists(_data_file_path):
+    try:
+        with open(_data_file_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+            # Skip header
+            for line in lines[1:]:
+                parts = line.strip().split("\t")
+                if len(parts) >= 3:
+                    zip_code = parts[0]
+                    try:
+                        lat = float(parts[1])
+                        lng = float(parts[2])
+                        ZIP_CENTROIDS[zip_code] = (lat, lng)
+                    except ValueError:
+                        continue
+    except Exception as e:
+        print(f"Failed to load ZIP centroids from file: {e}")
+
+# Fallback to sample data if file not loaded
+if not ZIP_CENTROIDS:
+    ZIP_CENTROIDS = {
+        "60601": (41.8827, -87.6275),  # Chicago, IL
+        "60602": (41.8827, -87.6275),
+        "60603": (41.8827, -87.6275),
+        "60604": (41.8827, -87.6275),
+        "60605": (41.8827, -87.6275),
+        "60606": (41.8827, -87.6275),
+        "60607": (41.8827, -87.6275),
+        "60608": (41.8827, -87.6275),
+        "60610": (41.8827, -87.6275),
+        "60611": (41.8827, -87.6275),
+        "10001": (40.7505, -73.9934),  # New York, NY
+        "10002": (40.7150, -73.9860),
+        "10003": (40.7290, -73.9850),
+        "90210": (34.0901, -118.4065),  # Beverly Hills, CA
+        "90211": (34.0901, -118.4065),
+        "33101": (25.7617, -80.1918),  # Miami, FL
+        "33102": (25.7617, -80.1918),
+        "77001": (29.7604, -95.3698),  # Houston, TX
+        "77002": (29.7604, -95.3698),
+        "90001": (33.9739, -118.2472),  # Los Angeles, CA
+        "90002": (33.9739, -118.2472),
+    }
 
 
 def haversine_distance(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
