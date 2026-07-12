@@ -34,3 +34,4 @@ class Stylist(Base):
     twilio_messaging_service_sid = Column(String, nullable=True)
     front_office_number = Column(String, nullable=True)  # Twilio number
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow)

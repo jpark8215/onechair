@@ -14,3 +14,4 @@ class WebhookLog(Base):
     processed = Column(String, nullable=False, default="pending")
     error_message = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow)

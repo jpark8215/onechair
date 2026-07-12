@@ -78,12 +78,29 @@ onechair/
 
 ### Local Development
 
+**Option 1: Docker (Recommended)**
+
 1. **Environment**
    ```bash
    cp .env.example .env
-   # Fill in Supabase, Stripe, Google, Twilio, and generate ENCRYPTION_KEY:
+   # Fill in Supabase, Stripe, Google, Twilio, and generate keys:
    # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   # python -c "import secrets; print(secrets.token_urlsafe(32))"
    ```
+
+2. **Database** — run `supabase_schema.sql` in your Supabase SQL Editor.
+
+3. **Run with Docker**
+   ```bash
+   docker compose -f infra/docker/docker-compose.yml up --build
+   ```
+   - Backend: http://localhost:8000
+   - Frontend: http://localhost:5173
+   - API docs: http://localhost:8000/docs
+
+**Option 2: Local (without Docker)**
+
+1. **Environment** — same as above
 
 2. **Database** — run `supabase_schema.sql` in your Supabase SQL Editor.
 
@@ -100,7 +117,6 @@ onechair/
    npm install
    npm run dev
    ```
-   Or via Docker: `docker compose -f infra/docker/docker-compose.yml up --build`
 
 ### Stylist setup flow (dashboard)
 

@@ -127,15 +127,38 @@ async def handle_checkout_session_completed(session: dict, db: Session):
             pass
     
     # Create appointment
+    # For now, create a default "custom" service if it doesn't exist
+    from app.models.service import Service
+    service_name = collected.get("service", "Service")
+    
+    # Try to find existing service by name for this stylist
+    service = db.query(Service).filter(
+        Service.stylist_id == stylist.id,
+        Service.name == service_name
+    ).first()
+    
+    # If not found, create a default custom service
+    if not service:
+        service = Service(
+            stylist_id=stylist.id,
+            name=service_name,
+            description="Custom service from conversation",
+            duration_minutes=60,
+            price_cents=int(session.get("amount_total", 2000))
+        )
+        db.add(service)
+        db.commit()
+        db.refresh(service)
+    
     appointment = Appointment(
         stylist_id=stylist.id,
         conversation_id=conversation.id,
         client_name=collected.get("client_name", "Unknown"),
         client_phone=conversation.customer_phone,
         client_location=collected.get("zip_code"),
-        client_distance_miles={"miles": collected.get("distance_miles")},
-        service_id="custom",
-        service_description=collected.get("service", "Service"),
+        client_distance_miles=collected.get("distance_miles"),
+        service_id=service.id,
+        service_description=service.description,
         start_time=start_time or datetime.utcnow(),
         end_time=end_time or (datetime.utcnow() + timedelta(hours=1)),
         status="confirmed",

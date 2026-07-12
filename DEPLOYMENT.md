@@ -1,8 +1,52 @@
-# Hostinger Deployment Guide
+# Deployment Guide
 
-This guide covers deploying OneChair to Hostinger (VPS or Shared Hosting).
+This guide covers deploying OneChair to production and local Docker testing.
 
-## Prerequisites
+## Local Docker Testing
+
+For testing the application locally using Docker:
+
+### 1. Set up environment
+
+```bash
+cp .env.example .env
+# Fill in Supabase, Stripe, Google, Twilio, and generate keys:
+# python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+### 2. Set up database
+
+Run `supabase_schema.sql` in your Supabase SQL Editor to create all tables.
+
+### 3. Run with Docker
+
+```bash
+docker compose -f infra/docker/docker-compose.yml up --build
+```
+
+This will start:
+- Backend: http://localhost:8000
+- Frontend: http://localhost:5173
+- API docs: http://localhost:8000/docs
+
+### 4. Test webhooks with ngrok
+
+For testing Twilio and Stripe webhooks locally:
+
+```bash
+ngrok http 8000
+```
+
+Use the ngrok URL for:
+- `APP_URL` in `.env`
+- Twilio webhook URL
+- Stripe webhook URL
+- Google OAuth redirect URI
+
+## Production Deployment
+
+### Prerequisites
 
 - Hostinger VPS with SSH access (Docker deployment requires VPS)
 - Domain name configured in Hostinger
@@ -10,7 +54,7 @@ This guide covers deploying OneChair to Hostinger (VPS or Shared Hosting).
 
 ## Option 1: Docker Deployment (Recommended)
 
-This is the cleanest approach - everything runs in Docker containers including PostgreSQL and Redis.
+This approach runs the application in Docker containers with Supabase for the database.
 
 ### 1. SSH into your Hostinger VPS
 
@@ -49,22 +93,25 @@ nano .env
 ```
 
 Update the following variables:
-- `DATABASE_URL` - Use your Supabase connection string: `postgresql+asyncpg://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
+- `DATABASE_URL` - Use your Supabase connection string: `postgresql+psycopg2://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
 - `SUPABASE_URL` - `https://fcmsxbmbdnrssahzlnbf.supabase.co`
 - `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
 - `SUPABASE_ANON_KEY` - Your Supabase anon key
 - `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
 - `FRONTEND_URL` - Your domain
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar and Google Maps OAuth flows)
-- `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
 - `ENCRYPTION_KEY` - For encrypting stylist credentials in database
+- `JWT_SECRET_KEY` - For JWT signing (must differ from ENCRYPTION_KEY)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar OAuth flows)
+- `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
+- `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
+- `PLATFORM_FEE_PERCENT` - Platform fee percentage (default 0.10 for 10%)
 
-**Note:** Individual stylists configure their own Google Calendar, Google Maps, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows and optional Twilio defaults.
+**Note:** Individual stylists configure their own Google Calendar, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
 
 ### 5. Build and start containers
 
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml up -d --build
+docker compose -f infra/docker/docker-compose.yml up -d --build
 ```
 
 ### 6. Set up database schema
@@ -114,23 +161,23 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
 
 View logs:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml logs -f
+docker compose -f infra/docker/docker-compose.yml logs -f
 ```
 
 Restart services:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml restart
+docker compose -f infra/docker/docker-compose.yml restart
 ```
 
 Update and rebuild:
 ```bash
 git pull
-docker compose -f infra/docker/docker-compose.prod.yml up -d --build
+docker compose -f infra/docker/docker-compose.yml up -d --build
 ```
 
 Stop services:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml down
+docker compose -f infra/docker/docker-compose.yml down
 ```
 
 ## Option 2: Traditional VPS Deployment (Without Docker)
@@ -182,17 +229,20 @@ nano .env
 ```
 
 Update the following variables:
-- `DATABASE_URL` - Use your Supabase connection string: `postgresql+asyncpg://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
+- `DATABASE_URL` - Use your Supabase connection string: `postgresql+psycopg2://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
 - `SUPABASE_URL` - `https://fcmsxbmbdnrssahzlnbf.supabase.co`
 - `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
 - `SUPABASE_ANON_KEY` - Your Supabase anon key
 - `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
 - `FRONTEND_URL` - Your domain
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar and Google Maps OAuth flows)
-- `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
 - `ENCRYPTION_KEY` - For encrypting stylist credentials in database
+- `JWT_SECRET_KEY` - For JWT signing (must differ from ENCRYPTION_KEY)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar OAuth flows)
+- `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
+- `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
+- `PLATFORM_FEE_PERCENT` - Platform fee percentage (default 0.10 for 10%)
 
-**Note:** Individual stylists configure their own Google Calendar, Google Maps, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows and optional Twilio defaults.
+**Note:** Individual stylists configure their own Google Calendar, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
 
 ### 7. Set up database schema
 
@@ -358,22 +408,22 @@ ngrok http 8000
 
 Check container status:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml ps
+docker compose -f infra/docker/docker-compose.yml ps
 ```
 
 View logs:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml logs -f backend
+docker compose -f infra/docker/docker-compose.yml logs -f backend
 ```
 
 Restart services:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml restart
+docker compose -f infra/docker/docker-compose.yml restart
 ```
 
 Rebuild after code changes:
 ```bash
-docker compose -f infra/docker/docker-compose.prod.yml up -d --build
+docker compose -f infra/docker/docker-compose.yml up -d --build
 ```
 
 ### Traditional VPS deployment

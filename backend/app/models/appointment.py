@@ -28,3 +28,4 @@ class Appointment(Base):
     google_event_id = Column(String, nullable=True)
     reminder_sent_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow)

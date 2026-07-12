@@ -19,3 +19,4 @@ class Conversation(Base):
     history = Column(JSON, nullable=False, default=list)
     last_message_at = Column(DateTime(timezone=True), default=datetime.utcnow, index=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow)

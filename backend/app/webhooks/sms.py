@@ -9,8 +9,10 @@ from app.services.gemini import gemini_service
 from app.services.google_calendar import google_calendar_service
 from app.core.security import decrypt_token
 from app.utils.datetime_parser import parse_datetime
-from app.core.logging_config import logger
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 
 async def handle_incoming_sms(request: Request, stylist_id: str, db: Session):
