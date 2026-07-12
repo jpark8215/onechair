@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, JSON, Numeric, Text
+from sqlalchemy import Column, String, DateTime, JSON, Numeric, Text, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
 from app.core.database import Base
 import uuid
@@ -9,13 +9,13 @@ class Appointment(Base):
     __tablename__ = "appointments"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    stylist_id = Column(UUID(as_uuid=True), nullable=False, index=True)
-    conversation_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    stylist_id = Column(UUID(as_uuid=True), ForeignKey("stylists.id"), nullable=False, index=True)
+    conversation_id = Column(UUID(as_uuid=True), ForeignKey("conversations.id"), nullable=True, index=True)
     client_name = Column(String, nullable=False)
     client_phone = Column(String, nullable=False)
     client_location = Column(String, nullable=True)
-    client_distance_miles = Column(JSON, nullable=True)
-    service_id = Column(String, nullable=False)
+    client_distance_miles = Column(Numeric(10, 2), nullable=True)
+    service_id = Column(UUID(as_uuid=True), ForeignKey("services.id"), nullable=False)
     service_description = Column(Text, nullable=True)
     start_time = Column(DateTime(timezone=True), nullable=False)
     end_time = Column(DateTime(timezone=True), nullable=False)

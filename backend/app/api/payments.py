@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.services.stripe import stripe_service
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 from pydantic import BaseModel
 from typing import Optional, Dict
 

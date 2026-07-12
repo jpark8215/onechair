@@ -4,7 +4,7 @@ from datetime import datetime
 from app.core.database import get_db
 from app.services.google_calendar import google_calendar_service
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 from pydantic import BaseModel
 from typing import Optional
 
@@ -43,9 +43,15 @@ async def create_calendar_event(
     access_token = await google_calendar_service.get_valid_access_token(current_stylist, db)
     
     # Create event
+    if not current_stylist.google_calendar_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google Calendar ID not set. Please select a calendar first."
+        )
+    
     event = await google_calendar_service.create_calendar_event(
         access_token=access_token,
-        calendar_id=current_stylist.google_calendar_id or "primary",
+        calendar_id=current_stylist.google_calendar_id,
         summary=event_data.summary,
         description=event_data.description,
         start_time=event_data.start_time,
@@ -79,9 +85,15 @@ async def check_availability(
     access_token = await google_calendar_service.get_valid_access_token(current_stylist, db)
     
     # Check availability
+    if not current_stylist.google_calendar_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google Calendar ID not set. Please select a calendar first."
+        )
+    
     is_available = await google_calendar_service.check_availability(
         access_token=access_token,
-        calendar_id=current_stylist.google_calendar_id or "primary",
+        calendar_id=current_stylist.google_calendar_id,
         start_time=availability_data.start_time,
         end_time=availability_data.end_time
     )

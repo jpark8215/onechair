@@ -26,6 +26,8 @@ class Stylist(Base):
     stripe_onboarding_complete = Column(Boolean, default=False)
     google_calendar_id = Column(String, nullable=True)
     google_refresh_token = Column(Text, nullable=True)  # encrypted
+    google_access_token = Column(Text, nullable=True)  # encrypted
+    google_token_expires_at = Column(DateTime(timezone=True), nullable=True)
     # Twilio credentials (per-stylist if they have their own account)
     twilio_account_sid = Column(Text, nullable=True)  # encrypted
     twilio_auth_token = Column(Text, nullable=True)  # encrypted

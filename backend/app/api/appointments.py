@@ -5,7 +5,7 @@ from typing import Optional
 from app.core.database import get_db
 from app.models.appointment import Appointment
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 from pydantic import BaseModel
 
 router = APIRouter()

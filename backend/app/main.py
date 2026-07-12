@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.core.config import settings
+from app.core.config import settings, validate_settings
 from app.api.health import router as health_router
 from app.api.credentials import router as credentials_router
 from app.api.conversations import router as conversations_router
@@ -12,6 +12,9 @@ from app.api.payments import router as payments_router
 from app.api.stripe_webhooks import router as stripe_webhooks_router
 from app.api.appointments import router as appointments_router
 from app.api.stylists import router as stylists_router
+
+# Validate settings at startup
+validate_settings()
 
 app = FastAPI(
     title="OneChair API",

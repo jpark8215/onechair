@@ -72,9 +72,3 @@ async def get_current_stylist(
             detail="Stylist profile not found. Complete onboarding first.",
         )
     return stylist
-
-
-async def get_current_active_stylist(
-    current_stylist: Stylist = Depends(get_current_stylist),
-) -> Stylist:
-    return current_stylist

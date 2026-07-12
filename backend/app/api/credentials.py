@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 from app.core.security import encrypt_token, decrypt_token
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 from app.models.stylist import Stylist
 from sqlalchemy.orm import Session
 from app.core.database import get_db

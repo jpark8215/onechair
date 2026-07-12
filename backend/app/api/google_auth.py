@@ -5,7 +5,7 @@ from app.core.database import get_db
 from app.core.security import encrypt_token
 from app.services.google_calendar import google_calendar_service
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 from pydantic import BaseModel
 from typing import Optional
 
@@ -27,7 +27,7 @@ async def get_google_oauth_url():
     params = {
         "client_id": settings.GOOGLE_CLIENT_ID,
         "redirect_uri": settings.GOOGLE_REDIRECT_URI,
-        "scope": "https://www.googleapis.com/auth/calendar.events",
+        "scope": "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly",
         "response_type": "code",
         "access_type": "offline",
         "prompt": "consent"
@@ -51,20 +51,27 @@ async def google_oauth_callback(
     # Exchange code for tokens
     tokens = await google_calendar_service.exchange_code_for_tokens(oauth_data.code)
     
-    # Encrypt refresh token before storage
+    # Encrypt tokens before storage
     encrypted_refresh = encrypt_token(tokens["refresh_token"])
+    encrypted_access = encrypt_token(tokens["access_token"])
+    
+    # Calculate token expiry
+    from datetime import datetime, timedelta
+    expires_at = datetime.utcnow() + timedelta(seconds=tokens.get("expires_in", 3600))
     
     # Update stylist record
     current_stylist.google_refresh_token = encrypted_refresh
+    current_stylist.google_access_token = encrypted_access
+    current_stylist.google_token_expires_at = expires_at
     
-    # TODO: Store calendar ID - for now use 'primary'
-    current_stylist.google_calendar_id = "primary"
+    # Calendar ID will be set separately via calendar selection endpoint
+    current_stylist.google_calendar_id = None
     
     db.commit()
     db.refresh(current_stylist)
     
     return {
-        "message": "Google Calendar connected successfully",
+        "message": "Google Calendar connected successfully. Please select a calendar.",
         "calendar_id": current_stylist.google_calendar_id
     }
 
@@ -84,3 +91,51 @@ async def google_oauth_disconnect(
     db.refresh(current_stylist)
     
     return {"message": "Google Calendar disconnected successfully"}
+
+
+@router.get("/auth/google/calendars")
+async def list_google_calendars(
+    current_stylist: Stylist = Depends(get_current_active_stylist),
+    db: Session = Depends(get_db)
+):
+    """
+    List all Google calendars for the authenticated stylist.
+    """
+    if not current_stylist.google_refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google Calendar not connected"
+        )
+    
+    try:
+        access_token = await google_calendar_service.get_valid_access_token(current_stylist, db)
+        calendars = await google_calendar_service.list_calendars(access_token)
+        return {"calendars": calendars}
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch calendars: {str(e)}"
+        )
+
+
+class UpdateCalendarId(BaseModel):
+    calendar_id: str
+
+
+@router.put("/auth/google/calendar")
+async def update_google_calendar(
+    calendar_data: UpdateCalendarId,
+    current_stylist: Stylist = Depends(get_current_active_stylist),
+    db: Session = Depends(get_db)
+):
+    """
+    Update the stylist's selected Google Calendar ID.
+    """
+    current_stylist.google_calendar_id = calendar_data.calendar_id
+    db.commit()
+    db.refresh(current_stylist)
+    
+    return {
+        "message": "Calendar updated successfully",
+        "calendar_id": current_stylist.google_calendar_id
+    }

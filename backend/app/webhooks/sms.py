@@ -194,10 +194,15 @@ async def handle_datetime_collection(
         # Check availability if calendar is connected
         if stylist.google_refresh_token:
             try:
+                if not stylist.google_calendar_id:
+                    conversation.state = "COLLECTING_DATETIME"
+                    db.commit()
+                    return "Calendar not configured. Please contact the stylist to set up their calendar."
+                
                 access_token = await google_calendar_service.get_valid_access_token(stylist, db)
                 is_available = await google_calendar_service.check_availability(
                     access_token=access_token,
-                    calendar_id=stylist.google_calendar_id or "primary",
+                    calendar_id=stylist.google_calendar_id,
                     start_time=start_time,
                     end_time=end_time
                 )

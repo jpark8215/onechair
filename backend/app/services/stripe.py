@@ -42,7 +42,7 @@ class StripeService:
         
         session = stripe.checkout.Session.create(
             payment_intent_data={
-                "application_fee_amount": int(amount * 0.1),  # 10% platform fee
+                "application_fee_amount": int(amount * settings.PLATFORM_FEE_PERCENT),
                 "transfer_data": {
                     "destination": stylist_stripe_account_id
                 }

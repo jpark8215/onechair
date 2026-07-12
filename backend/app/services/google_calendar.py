@@ -89,10 +89,31 @@ class GoogleCalendarOAuthService:
         if not stylist.google_refresh_token:
             raise ValueError("Stylist has not connected Google Calendar")
         
-        # Check if we need to refresh (no expiry tracking for refresh tokens, 
-        # so we'll refresh if access token fails or is old)
-        # For now, just return the decrypted refresh token - the API client will handle refresh
-        return decrypt_token(stylist.google_refresh_token)
+        # Check if access token exists and is still valid (with 5 minute buffer)
+        from datetime import datetime, timedelta
+        now = datetime.utcnow()
+        
+        if stylist.google_access_token and stylist.google_token_expires_at:
+            # If token expires in more than 5 minutes, use it
+            if stylist.google_token_expires_at > now + timedelta(minutes=5):
+                return decrypt_token(stylist.google_access_token)
+        
+        # Need to refresh the token
+        refresh_token = decrypt_token(stylist.google_refresh_token)
+        token_data = await self.refresh_access_token(refresh_token)
+        
+        # Update stylist with new tokens
+        from app.core.security import encrypt_token
+        stylist.google_access_token = encrypt_token(token_data.get("access_token"))
+        stylist.google_token_expires_at = now + timedelta(seconds=token_data.get("expires_in", 3600))
+        
+        # If a new refresh token was provided, update it
+        if "refresh_token" in token_data:
+            stylist.google_refresh_token = encrypt_token(token_data["refresh_token"])
+        
+        db.commit()
+        
+        return decrypt_token(stylist.google_access_token)
     
     async def create_calendar_event(
         self,
@@ -184,6 +205,27 @@ class GoogleCalendarOAuthService:
             
             # If no events found, slot is available
             return len(data.get("items", [])) == 0
+
+    async def list_calendars(self, access_token: str) -> list[Dict[str, Any]]:
+        """
+        List all calendars for the authenticated user.
+        
+        Args:
+            access_token: Valid OAuth access token
+            
+        Returns:
+            List of calendar objects with id, summary, description, etc.
+        """
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                f"{self.calendar_api_base}/users/me/calendarList",
+                headers={
+                    "Authorization": f"Bearer {access_token}"
+                }
+            )
+            response.raise_for_status()
+            data = response.json()
+            return data.get("items", [])
 
 
 # Global instance

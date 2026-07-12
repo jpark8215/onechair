@@ -66,8 +66,6 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     try:
         if event["type"] == "checkout.session.completed":
             await handle_checkout_session_completed(event["data"]["object"], db)
-        elif event["type"] == "payment_intent.succeeded":
-            await handle_payment_intent_succeeded(event["data"]["object"], db)
         
         # Mark as processed
         if event_id:
@@ -155,20 +153,23 @@ async def handle_checkout_session_completed(session: dict, db: Session):
     # Create calendar event if connected
     if stylist.google_refresh_token and start_time and end_time:
         try:
-            access_token = await google_calendar_service.get_valid_access_token(stylist, db)
-            calendar_event = await google_calendar_service.create_calendar_event(
-                access_token=access_token,
-                calendar_id=stylist.google_calendar_id or "primary",
-                summary=f"{collected.get('service', 'Appointment')} - {collected.get('client_name', 'Client')}",
-                description=f"Appointment for {collected.get('client_name', 'Client')}\nPhone: {conversation.customer_phone}",
-                start_time=start_time,
-                end_time=end_time,
-                attendee_email=None
-            )
-            
-            # Update appointment with Google event ID
-            appointment.google_event_id = calendar_event.get("id")
-            db.commit()
+            if not stylist.google_calendar_id:
+                print(f"Calendar ID not set for stylist {stylist.id}, skipping calendar event creation")
+            else:
+                access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+                calendar_event = await google_calendar_service.create_calendar_event(
+                    access_token=access_token,
+                    calendar_id=stylist.google_calendar_id,
+                    summary=f"{collected.get('service', 'Appointment')} - {collected.get('client_name', 'Client')}",
+                    description=f"Appointment for {collected.get('client_name', 'Client')}\nPhone: {conversation.customer_phone}",
+                    start_time=start_time,
+                    end_time=end_time,
+                    attendee_email=None
+                )
+                
+                # Update appointment with Google event ID
+                appointment.google_event_id = calendar_event.get("id")
+                db.commit()
         except Exception as e:
             print(f"Failed to create calendar event: {e}")
     
@@ -177,10 +178,3 @@ async def handle_checkout_session_completed(session: dict, db: Session):
     db.commit()
 
 
-async def handle_payment_intent_succeeded(payment_intent: dict, db: Session):
-    """
-    Handle successful payment intent.
-    """
-    # This is a backup handler in case checkout.session.completed doesn't fire
-    # The main logic is in handle_checkout_session_completed
-    pass

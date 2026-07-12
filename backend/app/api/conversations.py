@@ -6,7 +6,7 @@ from app.core.database import get_db
 from app.models.conversation import Conversation
 from app.services.location import calculate_distance_from_coords
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 
 router = APIRouter()
 

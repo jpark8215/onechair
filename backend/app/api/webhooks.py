@@ -5,7 +5,7 @@ from app.webhooks.sms import handle_incoming_sms
 from app.services.twilio import twilio_service
 from app.models.stylist import Stylist
 from app.models.webhook_log import WebhookLog
-from app.core.supabase_auth import get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
 
 router = APIRouter()
 
