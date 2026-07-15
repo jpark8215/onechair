@@ -27,8 +27,9 @@ docker compose -f infra/docker/docker-compose.yml up --build
 
 This will start:
 - Backend: http://localhost:8000
-- Frontend: http://localhost:5173
 - API docs: http://localhost:8000/docs
+
+Note: Docker setup only includes the backend. Frontend should be run separately if needed.
 
 ### 4. Test webhooks with ngrok
 

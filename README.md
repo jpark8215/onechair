@@ -45,19 +45,16 @@ FastAPI backend
 
 ```
 onechair/
-├── backend/          # FastAPI application
+├── backend/          # FastAPI application with Jinja2 templates
 │   ├── app/
-│   │   ├── api/      # API endpoints
+│   │   ├── api/      # API endpoints & frontend routes
 │   │   ├── core/     # Configuration, security, database
 │   │   ├── models/   # SQLAlchemy models
 │   │   ├── services/ # Business logic
+│   │   ├── templates/ # Jinja2 HTML templates
+│   │   ├── static/   # CSS and static assets
 │   │   └── webhooks/ # SMS handler
 │   └── pyproject.toml
-├── frontend/         # React dashboard (stylist setup & appointments)
-│   ├── src/
-│   │   ├── lib/      # API client
-│   │   └── pages/    # Login, onboarding, dashboard
-│   └── package.json
 ├── infra/docker/     # Docker Compose for local dev
 ├── supabase_schema.sql
 ├── .env.example
@@ -69,7 +66,7 @@ onechair/
 ### Prerequisites
 
 - Python 3.11+, Poetry
-- Node 18+ (for local frontend dev) or Docker
+- Docker (recommended) or local Python environment
 - Supabase project (Auth + Postgres)
 - Google AI Studio API key (Gemini)
 - Google OAuth credentials (Calendar)
@@ -94,8 +91,7 @@ onechair/
    ```bash
    docker compose -f infra/docker/docker-compose.yml up --build
    ```
-   - Backend: http://localhost:8000
-   - Frontend: http://localhost:5173
+   - Application: http://localhost:8000
    - API docs: http://localhost:8000/docs
 
 **Option 2: Local (without Docker)**
@@ -110,13 +106,8 @@ onechair/
    poetry install
    poetry run uvicorn app.main:app --reload --app-dir .
    ```
-
-4. **Frontend**
-   ```bash
-   cd frontend
-   npm install
-   npm run dev
-   ```
+   - Application: http://localhost:8000
+   - API docs: http://localhost:8000/docs
 
 ### Stylist setup flow (dashboard)
 
@@ -132,6 +123,8 @@ After sign-up, stylists complete onboarding then configure:
 
 Each stylist gets a unique SMS webhook URL shown in the dashboard:
 `{APP_URL}/api/webhooks/sms/{stylist_id}` — configure this in Twilio.
+
+OAuth redirects go to the frontend (`/auth/google/callback` and `/auth/stripe/callback`).
 
 ### Client ZIP code flow (SMS)
 

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}Google Callback - OneChair{% endblock %}
+
+{% block content %}
+<div class="min-h-screen flex items-center justify-center bg-gray-50">
+    <div class="text-center">
+        {% if error %}
+        <p class="text-red-600 mb-4">{{ error }}</p>
+        <a href="/dashboard" class="text-indigo-600">Back to dashboard</a>
+        {% else %}
+        <p class="text-gray-600">Connecting Google Calendar...</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

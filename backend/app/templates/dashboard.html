@@ -1,0 +1,323 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - OneChair{% endblock %}
+
+{% block content %}
+<div class="min-h-screen bg-gray-50">
+    <nav class="bg-white shadow">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16">
+                <div class="flex items-center gap-8">
+                    <h1 class="text-xl font-bold">OneChair</h1>
+                    <div class="flex gap-4">
+                        <a
+                            href="/dashboard?tab=setup"
+                            class="text-sm font-medium {% if tab == 'setup' or not tab %}text-indigo-600{% else %}text-gray-500{% endif %}"
+                        >
+                            Setup
+                        </a>
+                        <a
+                            href="/dashboard?tab=appointments"
+                            class="text-sm font-medium {% if tab == 'appointments' %}text-indigo-600{% else %}text-gray-500{% endif %}"
+                        >
+                            Appointments
+                        </a>
+                    </div>
+                </div>
+                <div class="flex items-center">
+                    <form action="/logout" method="post">
+                        <button
+                            type="submit"
+                            class="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300"
+                        >
+                            Logout
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {% if error %}
+        <div class="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">{{ error }}</div>
+        {% endif %}
+
+        {% if success %}
+        <div class="mb-4 bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded">{{ success }}</div>
+        {% endif %}
+
+        {% if tab == 'setup' or not tab %}
+        <div class="space-y-6">
+            <div>
+                <h2 class="text-2xl font-bold text-gray-900">Dashboard setup</h2>
+                <p class="text-gray-600">Configure everything clients need to book via SMS.</p>
+            </div>
+
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div class="p-4 rounded-lg border {% if checks.profile_complete %}border-green-200 bg-green-50{% else %}border-gray-200 bg-white{% endif %}">
+                    <div class="flex items-center justify-between">
+                        <span class="font-medium text-gray-900">Profile</span>
+                        <span class="text-sm {% if checks.profile_complete %}text-green-600{% else %}text-amber-600{% endif %}">
+                            {% if checks.profile_complete %}Done{% else %}Required{% endif %}
+                        </span>
+                    </div>
+                </div>
+                <div class="p-4 rounded-lg border {% if checks.location_geocoded %}border-green-200 bg-green-50{% else %}border-gray-200 bg-white{% endif %}">
+                    <div class="flex items-center justify-between">
+                        <span class="font-medium text-gray-900">Location geocoded</span>
+                        <span class="text-sm {% if checks.location_geocoded %}text-green-600{% else %}text-amber-600{% endif %}">
+                            {% if checks.location_geocoded %}Done{% else %}Required{% endif %}
+                        </span>
+                    </div>
+                </div>
+                <div class="p-4 rounded-lg border {% if checks.services_configured %}border-green-200 bg-green-50{% else %}border-gray-200 bg-white{% endif %}">
+                    <div class="flex items-center justify-between">
+                        <span class="font-medium text-gray-900">Services</span>
+                        <span class="text-sm {% if checks.services_configured %}text-green-600{% else %}text-amber-600{% endif %}">
+                            {% if checks.services_configured %}Done{% else %}Required{% endif %}
+                        </span>
+                    </div>
+                </div>
+                <div class="p-4 rounded-lg border {% if checks.twilio_configured %}border-green-200 bg-green-50{% else %}border-gray-200 bg-white{% endif %}">
+                    <div class="flex items-center justify-between">
+                        <span class="font-medium text-gray-900">Twilio SMS</span>
+                        <span class="text-sm {% if checks.twilio_configured %}text-green-600{% else %}text-amber-600{% endif %}">
+                            {% if checks.twilio_configured %}Done{% else %}Required{% endif %}
+                        </span>
+                    </div>
+                </div>
+                <div class="p-4 rounded-lg border {% if checks.stripe_connected %}border-green-200 bg-green-50{% else %}border-gray-200 bg-white{% endif %}">
+                    <div class="flex items-center justify-between">
+                        <span class="font-medium text-gray-900">Stripe payments</span>
+                        <span class="text-sm {% if checks.stripe_connected %}text-green-600{% else %}text-amber-600{% endif %}">
+                            {% if checks.stripe_connected %}Done{% else %}Required{% endif %}
+                        </span>
+                    </div>
+                </div>
+                <div class="p-4 rounded-lg border {% if checks.google_calendar_connected %}border-green-200 bg-green-50{% else %}border-gray-200 bg-white{% endif %}">
+                    <div class="flex items-center justify-between">
+                        <span class="font-medium text-gray-900">Google Calendar</span>
+                        <span class="text-sm {% if checks.google_calendar_connected %}text-green-600{% else %}text-gray-400{% endif %}">
+                            {% if checks.google_calendar_connected %}Done{% else %}Optional{% endif %}
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            {% if not checks.ready_for_bookings %}
+            <div class="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded">
+                Complete profile, location, services, Twilio, and Stripe to start accepting bookings.
+            </div>
+            {% endif %}
+
+            <div class="bg-white shadow rounded-lg p-6">
+                <h3 class="text-lg font-semibold mb-4">Location & service area</h3>
+                <p class="text-sm text-gray-500 mb-4">
+                    Clients text their ZIP code during booking. Distance is calculated from your business ZIP.
+                </p>
+                <form action="/dashboard/location" method="post" class="grid gap-4 sm:grid-cols-2 mb-4">
+                    <input
+                        name="location_city"
+                        value="{{ location_city|default('') }}"
+                        placeholder="City"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <input
+                        name="business_zip"
+                        value="{{ business_zip|default('') }}"
+                        placeholder="Business ZIP"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <input
+                        type="number"
+                        name="service_radius"
+                        value="{{ service_radius|default('30') }}"
+                        placeholder="Service radius (miles)"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <input
+                        type="number"
+                        name="deposit_dollars"
+                        value="{{ deposit_dollars|default('20') }}"
+                        placeholder="Deposit ($)"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <input
+                        name="front_office_number"
+                        value="{{ front_office_number|default('') }}"
+                        placeholder="Twilio phone number (+1...)"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <button
+                        type="submit"
+                        class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700"
+                    >
+                        Save location settings
+                    </button>
+                </form>
+            </div>
+
+            <div class="bg-white shadow rounded-lg p-6">
+                <h3 class="text-lg font-semibold mb-4">Services</h3>
+                <p class="text-sm text-gray-500 mb-4">
+                    Manage the services clients can book.
+                </p>
+                <form action="/dashboard/services" method="post" class="flex gap-2 mb-3">
+                    <input
+                        name="service_name"
+                        value="{{ service_name|default('') }}"
+                        class="flex-1 px-3 py-2 border border-gray-300 rounded-md"
+                        placeholder="e.g. Haircut, Gel manicure"
+                    />
+                    <button
+                        type="submit"
+                        name="action"
+                        value="add"
+                        class="px-4 py-2 bg-gray-100 text-gray-700 rounded-md hover:bg-gray-200"
+                    >
+                        Add
+                    </button>
+                </form>
+                {% if services %}
+                <ul class="space-y-2 mb-4">
+                    {% for service in services %}
+                    <li class="flex justify-between items-center bg-gray-50 px-3 py-2 rounded">
+                        <span>{{ service.name }}</span>
+                        <button type="submit" name="remove_index" value="{{ loop.index0 }}" formaction="/dashboard/services" class="text-red-600 text-sm">
+                            Remove
+                        </button>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-sm text-gray-500 mb-4">No services configured yet.</p>
+                {% endif %}
+                <form action="/dashboard/services" method="post">
+                    <button
+                        type="submit"
+                        name="action"
+                        value="save"
+                        class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700"
+                    >
+                        Save services
+                    </button>
+                </form>
+            </div>
+
+            <div class="bg-white shadow rounded-lg p-6">
+                <h3 class="text-lg font-semibold mb-4">Twilio SMS</h3>
+                <p class="text-sm text-gray-500 mb-4">
+                    Connect your Twilio account. Set this webhook URL on your Twilio number or messaging service:
+                </p>
+                <code class="block bg-gray-100 p-3 rounded text-sm break-all mb-4">{{ webhook_url }}</code>
+                <form action="/dashboard/twilio" method="post" class="grid gap-4 sm:grid-cols-2 mb-4">
+                    <input
+                        name="account_sid"
+                        placeholder="Account SID"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <input
+                        name="auth_token"
+                        placeholder="Auth Token"
+                        type="password"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <input
+                        name="messaging_service_sid"
+                        placeholder="Messaging Service SID (optional)"
+                        class="px-3 py-2 border border-gray-300 rounded-md"
+                    />
+                    <button
+                        type="submit"
+                        class="px-4 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700"
+                    >
+                        Save Twilio credentials
+                    </button>
+                </form>
+            </div>
+
+            <div class="grid gap-6 sm:grid-cols-2">
+                <div class="bg-white shadow rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-2">Stripe Connect</h3>
+                    <p class="text-sm text-gray-500 mb-4">Collect appointment deposits from clients.</p>
+                    {% if profile.stripe_onboarded %}
+                    <span class="text-green-600 font-medium">Connected</span>
+                    {% else %}
+                    <a
+                        href="/auth/stripe/oauth-url"
+                        class="px-4 py-2 bg-purple-600 text-white rounded-md hover:bg-purple-700 inline-block"
+                    >
+                        Connect Stripe
+                    </a>
+                    {% endif %}
+                </div>
+
+                <div class="bg-white shadow rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-2">Google Calendar</h3>
+                    <p class="text-sm text-gray-500 mb-4">Check availability and create events on booking.</p>
+                    {% if profile.google_calendar_connected %}
+                    <span class="text-green-600 font-medium">Connected</span>
+                    {% else %}
+                    <a
+                        href="/auth/google/oauth-url"
+                        class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 inline-block"
+                    >
+                        Connect Google Calendar
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if tab == 'appointments' %}
+        <div>
+            <div class="mb-8">
+                <h2 class="text-2xl font-bold text-gray-900">Appointments</h2>
+                <p class="text-gray-600">Bookings confirmed via SMS</p>
+            </div>
+
+            {% if not appointments or appointments|length == 0 %}
+            <div class="text-center py-12 bg-white rounded-lg shadow">
+                <p class="text-gray-500">No appointments yet</p>
+                <p class="text-sm text-gray-400 mt-2">They appear here after clients complete SMS booking and payment</p>
+            </div>
+            {% else %}
+            <div class="bg-white shadow rounded-lg overflow-hidden">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Client</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Service</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date & Time</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Deposit</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200">
+                        {% for appointment in appointments %}
+                        <tr>
+                            <td class="px-6 py-4">
+                                <div class="text-sm font-medium">{{ appointment.client_name }}</div>
+                                <div class="text-sm text-gray-500">{{ appointment.client_phone }}</div>
+                            </td>
+                            <td class="px-6 py-4 text-sm">{{ appointment.service_description }}</td>
+                            <td class="px-6 py-4 text-sm">{{ appointment.start_time }}</td>
+                            <td class="px-6 py-4">
+                                <span class="px-2 py-1 text-xs rounded-full {% if appointment.status == 'confirmed' %}bg-green-100 text-green-800{% else %}bg-yellow-100 text-yellow-800{% endif %}">
+                                    {{ appointment.status }}
+                                </span>
+                            </td>
+                            <td class="px-6 py-4 text-sm">${{ appointment.deposit_amount }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
