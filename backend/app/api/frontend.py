@@ -316,7 +316,7 @@ async def dashboard_page(request: Request, tab: Optional[str] = None):
         # Get setup status
         status_response = await client.get(
             f"{settings.APP_URL}/api/stylists/me/setup-status",
-            cookies={"sb-access-token": token}
+            headers={"Authorization": f"Bearer {token}"}
         )
         
         if status_response.status_code != 200:
@@ -327,7 +327,7 @@ async def dashboard_page(request: Request, tab: Optional[str] = None):
         # Get appointments
         appt_response = await client.get(
             f"{settings.APP_URL}/api/appointments",
-            cookies={"sb-access-token": token}
+            headers={"Authorization": f"Bearer {token}"}
         )
         appointments = appt_response.json().get("appointments", []) if appt_response.status_code == 200 else []
         
@@ -373,7 +373,7 @@ async def dashboard_location_post(
                 "default_deposit_amount": deposit_dollars * 100,
                 "front_office_number": front_office_number or None
             },
-            cookies={"sb-access-token": token}
+            headers={"Authorization": f"Bearer {token}"}
         )
     
     return RedirectResponse(url="/dashboard?tab=setup&success=Location+settings+saved", status_code=303)
@@ -394,7 +394,7 @@ async def dashboard_services_post(
     async with httpx.AsyncClient() as client:
         status_response = await client.get(
             f"{settings.APP_URL}/api/stylists/me/setup-status",
-            cookies={"sb-access-token": token}
+            headers={"Authorization": f"Bearer {token}"}
         )
         profile = status_response.json().get("profile", {})
         services = profile.get("services", [])
@@ -413,7 +413,7 @@ async def dashboard_services_post(
             response = await client.patch(
                 f"{settings.APP_URL}/api/stylists/me",
                 json={"services": services},
-                cookies={"sb-access-token": token}
+                headers={"Authorization": f"Bearer {token}"}
             )
         
         return RedirectResponse(url="/dashboard?tab=setup&success=Services+saved", status_code=303)
@@ -438,7 +438,7 @@ async def dashboard_twilio_post(
                 "auth_token": auth_token,
                 "messaging_service_sid": messaging_service_sid or None
             },
-            cookies={"sb-access-token": token}
+            headers={"Authorization": f"Bearer {token}"}
         )
     
     return RedirectResponse(url="/dashboard?tab=setup&success=Twilio+credentials+saved", status_code=303)
