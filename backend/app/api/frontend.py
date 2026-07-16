@@ -184,7 +184,11 @@ async def onboarding_post(
             pass
     
     if action == "add_service" and service_name:
-        current_services.append({"name": service_name, "duration_minutes": 60})
+        try:
+            duration_minutes = int(request.form.get("service_duration", 60))
+        except (TypeError, ValueError):
+            duration_minutes = 60
+        current_services.append({"name": service_name, "duration_minutes": duration_minutes})
         return templates.TemplateResponse("onboarding.html", {
             "request": request,
             "name": name,
@@ -198,10 +202,11 @@ async def onboarding_post(
         })
     
     if action == "remove_service":
+        remove_service = request.form.get("remove_service")
         try:
-            index = int(service_name)
+            index = int(remove_service)
             current_services.pop(index)
-        except:
+        except (TypeError, ValueError, IndexError):
             pass
         return templates.TemplateResponse("onboarding.html", {
             "request": request,
@@ -400,16 +405,30 @@ async def dashboard_services_post(
         services = profile.get("services", [])
         
         if action == "add" and service_name:
-            services.append({"name": service_name, "duration_minutes": 60})
+            try:
+                duration_minutes = int(request.form.get("service_duration", 60))
+            except (TypeError, ValueError):
+                duration_minutes = 60
+            services.append({"name": service_name, "duration_minutes": duration_minutes})
         
         if action == "remove" and remove_index:
             try:
                 index = int(remove_index)
                 services.pop(index)
-            except:
+            except (TypeError, ValueError, IndexError):
                 pass
         
-        if action == "save":
+        for key, value in request.form.items():
+            if key.startswith("service_duration_"):
+                try:
+                    index = int(key.split("_", 2)[-1])
+                    duration_minutes = int(value)
+                    if 0 <= index < len(services):
+                        services[index]["duration_minutes"] = duration_minutes
+                except (TypeError, ValueError):
+                    continue
+
+        if action in {"add", "remove", "save"}:
             response = await client.patch(
                 f"{settings.APP_URL}/api/stylists/me",
                 json={"services": services},
