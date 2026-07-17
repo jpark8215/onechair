@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Request, Response, Form, Depends
 from fastapi.responses import RedirectResponse
 from typing import Optional
+from urllib.parse import quote_plus
 from pydantic import BaseModel
 import httpx
 from app.core.supabase_auth import supabase
 from app.core.database import get_db
+from app.core.security import encrypt_token
 from app.core.config import settings
 from app.models.stylist import Stylist
 from sqlalchemy.orm import Session
@@ -380,8 +382,9 @@ async def dashboard_location_post(
             },
             headers={"Authorization": f"Bearer {token}"}
         )
-    
-    return RedirectResponse(url="/dashboard?tab=setup&success=Location+settings+saved", status_code=303)
+
+    success_message = "Payment+settings+saved" if deposit_dollars is not None else "Business+settings+saved"
+    return RedirectResponse(url=f"/dashboard?tab=setup&success={success_message}", status_code=303)
 
 
 @router.post("/dashboard/services")
@@ -441,25 +444,36 @@ async def dashboard_services_post(
 @router.post("/dashboard/twilio")
 async def dashboard_twilio_post(
     request: Request,
-    account_sid: str = Form(...),
-    auth_token: str = Form(...),
+    account_sid: str = Form(""),
+    auth_token: str = Form(""),
     messaging_service_sid: str = Form(""),
+    front_office_number: str = Form(""),
+    db: Session = Depends(get_db),
 ):
     token = request.cookies.get("sb-access-token")
     if not token:
         return RedirectResponse(url="/login", status_code=303)
-    
-    async with httpx.AsyncClient() as client:
-        response = await client.patch(
-            f"{settings.APP_URL}/api/stylists/me/twilio",
-            json={
-                "account_sid": account_sid,
-                "auth_token": auth_token,
-                "messaging_service_sid": messaging_service_sid or None
-            },
-            headers={"Authorization": f"Bearer {token}"}
-        )
-    
+
+    try:
+        user = supabase.auth.get_user(token)
+        if not user or not user.user or not user.user.email:
+            return RedirectResponse(url="/dashboard?tab=setup&error=Authentication+failed", status_code=303)
+
+        stylist = db.query(Stylist).filter(Stylist.email == user.user.email).first()
+        if not stylist:
+            return RedirectResponse(url="/onboarding", status_code=303)
+
+        stylist.twilio_account_sid = encrypt_token(account_sid) if account_sid else None
+        stylist.twilio_auth_token = encrypt_token(auth_token) if auth_token else None
+        stylist.twilio_messaging_service_sid = messaging_service_sid or None
+        stylist.front_office_number = front_office_number or None
+        db.add(stylist)
+        db.commit()
+        db.refresh(stylist)
+    except Exception as exc:
+        error_message = quote_plus(f"Failed to save Twilio credentials: {exc}")
+        return RedirectResponse(url=f"/dashboard?tab=setup&error={error_message}", status_code=303)
+
     return RedirectResponse(url="/dashboard?tab=setup&success=Twilio+credentials+saved", status_code=303)
 
 
