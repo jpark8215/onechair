@@ -1,12 +1,10 @@
 from fastapi import APIRouter, Request, Response, Form, Depends
 from fastapi.responses import RedirectResponse
 from typing import Optional
-from urllib.parse import quote_plus
 from pydantic import BaseModel
 import httpx
 from app.core.supabase_auth import supabase
 from app.core.database import get_db
-from app.core.security import encrypt_token
 from app.core.config import settings
 from app.models.stylist import Stylist
 from sqlalchemy.orm import Session
@@ -187,7 +185,8 @@ async def onboarding_post(
     
     if action == "add_service" and service_name:
         try:
-            duration_minutes = int(request.form.get("service_duration", 60))
+            form_data = await request.form()
+            duration_minutes = int(form_data.get("service_duration", 60))
         except (TypeError, ValueError):
             duration_minutes = 60
         current_services.append({"name": service_name, "duration_minutes": duration_minutes})
@@ -204,7 +203,8 @@ async def onboarding_post(
         })
     
     if action == "remove_service":
-        remove_service = request.form.get("remove_service")
+        form_data = await request.form()
+        remove_service = form_data.get("remove_service")
         try:
             index = int(remove_service)
             current_services.pop(index)
@@ -265,6 +265,10 @@ async def onboarding_post(
                 return RedirectResponse(url="/dashboard", status_code=303)
             
             # Create stylist profile
+            from app.utils.slug import generate_unique_slug, generate_bot_name
+            slug = generate_unique_slug(name, db)
+            bot_name = generate_bot_name(name)
+
             stylist = Stylist(
                 name=name,
                 email=email,
@@ -274,6 +278,8 @@ async def onboarding_post(
                 services=current_services,
                 policies={"service_radius_miles": service_radius},
                 default_deposit_amount=deposit_dollars * 100,
+                slug=slug,
+                bot_name=bot_name,
             )
             # Store business_zip in policies and geocode location
             from app.api.stylists import _apply_location_from_zip
@@ -330,30 +336,33 @@ async def dashboard_page(request: Request, tab: Optional[str] = None):
             return RedirectResponse(url="/onboarding", status_code=303)
         
         status_data = status_response.json()
-        
-        # Get appointments
+        profile = status_data.get("profile", {})
+        checks = status_data.get("checks", {})
         appt_response = await client.get(
             f"{settings.APP_URL}/api/appointments",
             headers={"Authorization": f"Bearer {token}"}
         )
         appointments = appt_response.json().get("appointments", []) if appt_response.status_code == 200 else []
         
-        profile = status_data.get("profile", {})
-        checks = status_data.get("checks", {})
-        
+        error = request.query_params.get("error", "")
+        success = request.query_params.get("success", "").replace("+", " ")
+
         return templates.TemplateResponse("dashboard.html", {
             "request": request,
             "tab": tab or ("appointments" if checks.get("ready_for_bookings") else "setup"),
             "profile": profile,
             "checks": checks,
             "appointments": appointments,
+            "error": error,
+            "success": success,
             "location_city": profile.get("location_city", ""),
             "business_zip": profile.get("business_zip", ""),
             "service_radius": profile.get("service_radius_miles", 30),
             "deposit_dollars": (profile.get("default_deposit_amount", 0) // 100),
-            "front_office_number": profile.get("front_office_number", ""),
+            "bot_name": profile.get("bot_name", ""),
             "services": profile.get("services", []),
-            "webhook_url": f"{settings.APP_URL}{profile.get('sms_webhook_url', '')}"
+            "booking_url": profile.get("booking_url", ""),
+            "slug": profile.get("slug", ""),
         })
 
 
@@ -364,27 +373,26 @@ async def dashboard_location_post(
     business_zip: str = Form(...),
     service_radius: int = Form(...),
     deposit_dollars: int = Form(...),
-    front_office_number: str = Form(""),
+    bot_name: str = Form(""),
 ):
     token = request.cookies.get("sb-access-token")
     if not token:
         return RedirectResponse(url="/login", status_code=303)
-    
+
     async with httpx.AsyncClient() as client:
-        response = await client.patch(
+        await client.patch(
             f"{settings.APP_URL}/api/stylists/me",
             json={
                 "location_city": location_city,
                 "business_zip": business_zip,
                 "service_radius_miles": service_radius,
                 "default_deposit_amount": deposit_dollars * 100,
-                "front_office_number": front_office_number or None
+                "bot_name": bot_name or None,
             },
-            headers={"Authorization": f"Bearer {token}"}
+            headers={"Authorization": f"Bearer {token}"},
         )
 
-    success_message = "Payment+settings+saved" if deposit_dollars is not None else "Business+settings+saved"
-    return RedirectResponse(url=f"/dashboard?tab=setup&success={success_message}", status_code=303)
+    return RedirectResponse(url="/dashboard?tab=setup&success=Settings+saved", status_code=303)
 
 
 @router.post("/dashboard/services")
@@ -409,7 +417,8 @@ async def dashboard_services_post(
         
         if action == "add" and service_name:
             try:
-                duration_minutes = int(request.form.get("service_duration", 60))
+                inner_form = await request.form()
+                duration_minutes = int(inner_form.get("service_duration", 60))
             except (TypeError, ValueError):
                 duration_minutes = 60
             services.append({"name": service_name, "duration_minutes": duration_minutes})
@@ -421,7 +430,8 @@ async def dashboard_services_post(
             except (TypeError, ValueError, IndexError):
                 pass
         
-        for key, value in request.form.items():
+        all_form = await request.form()
+        for key, value in all_form.items():
             if key.startswith("service_duration_"):
                 try:
                     index = int(key.split("_", 2)[-1])
@@ -440,41 +450,6 @@ async def dashboard_services_post(
         
         return RedirectResponse(url="/dashboard?tab=setup&success=Services+saved", status_code=303)
 
-
-@router.post("/dashboard/twilio")
-async def dashboard_twilio_post(
-    request: Request,
-    account_sid: str = Form(""),
-    auth_token: str = Form(""),
-    messaging_service_sid: str = Form(""),
-    front_office_number: str = Form(""),
-    db: Session = Depends(get_db),
-):
-    token = request.cookies.get("sb-access-token")
-    if not token:
-        return RedirectResponse(url="/login", status_code=303)
-
-    try:
-        user = supabase.auth.get_user(token)
-        if not user or not user.user or not user.user.email:
-            return RedirectResponse(url="/dashboard?tab=setup&error=Authentication+failed", status_code=303)
-
-        stylist = db.query(Stylist).filter(Stylist.email == user.user.email).first()
-        if not stylist:
-            return RedirectResponse(url="/onboarding", status_code=303)
-
-        stylist.twilio_account_sid = encrypt_token(account_sid) if account_sid else None
-        stylist.twilio_auth_token = encrypt_token(auth_token) if auth_token else None
-        stylist.twilio_messaging_service_sid = messaging_service_sid or None
-        stylist.front_office_number = front_office_number or None
-        db.add(stylist)
-        db.commit()
-        db.refresh(stylist)
-    except Exception as exc:
-        error_message = quote_plus(f"Failed to save Twilio credentials: {exc}")
-        return RedirectResponse(url=f"/dashboard?tab=setup&error={error_message}", status_code=303)
-
-    return RedirectResponse(url="/dashboard?tab=setup&success=Twilio+credentials+saved", status_code=303)
 
 
 @router.post("/logout")

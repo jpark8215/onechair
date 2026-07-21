@@ -7,6 +7,7 @@ from app.core.database import get_db
 from app.core.supabase_auth import get_auth_user, get_current_stylist, AuthUser
 from app.models.stylist import Stylist
 from app.services.location import get_zip_centroid
+from app.utils.slug import generate_unique_slug, generate_bot_name
 
 router = APIRouter()
 
@@ -37,7 +38,7 @@ class StylistUpdate(BaseModel):
     services: Optional[list[ServiceItem]] = None
     service_radius_miles: Optional[int] = Field(default=None, ge=1, le=200)
     default_deposit_amount: Optional[int] = Field(default=None, ge=0)
-    front_office_number: Optional[str] = None
+    bot_name: Optional[str] = None
 
 
 def _stylist_to_dict(stylist: Stylist) -> dict[str, Any]:
@@ -55,12 +56,12 @@ def _stylist_to_dict(stylist: Stylist) -> dict[str, Any]:
         "service_radius_miles": policies.get("service_radius_miles", 30),
         "services": stylist.services or [],
         "default_deposit_amount": stylist.default_deposit_amount,
-        "front_office_number": stylist.front_office_number,
+        "slug": stylist.slug,
+        "bot_name": stylist.bot_name,
         "stripe_onboarded": stylist.stripe_onboarded,
         "stripe_account_id": stylist.stripe_account_id,
         "google_calendar_connected": bool(stylist.google_refresh_token),
-        "twilio_configured": bool(stylist.twilio_account_sid and stylist.twilio_auth_token),
-        "sms_webhook_url": f"/api/webhooks/sms/{stylist.id}",
+        "booking_url": f"/book/{stylist.slug}" if stylist.slug else None,
         "created_at": stylist.created_at.isoformat() if stylist.created_at else None,
     }
 
@@ -92,19 +93,15 @@ async def get_setup_status(current_stylist: Stylist = Depends(get_current_stylis
         ),
         "location_geocoded": bool(current_stylist.location_lat and current_stylist.location_lng),
         "services_configured": bool(current_stylist.services),
-        "twilio_configured": profile["twilio_configured"],
         "stripe_connected": current_stylist.stripe_onboarded,
         "google_calendar_connected": profile["google_calendar_connected"],
     }
-    checks["ready_for_bookings"] = all(
-        [
-            checks["profile_complete"],
-            checks["location_geocoded"],
-            checks["services_configured"],
-            checks["twilio_configured"],
-            checks["stripe_connected"],
-        ]
-    )
+    checks["ready_for_bookings"] = all([
+        checks["profile_complete"],
+        checks["location_geocoded"],
+        checks["services_configured"],
+        checks["stripe_connected"],
+    ])
     return {"checks": checks, "profile": profile}
 
 
@@ -116,10 +113,10 @@ async def create_my_profile(
 ):
     existing = db.query(Stylist).filter(Stylist.email == auth_user.email).first()
     if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Stylist profile already exists",
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Stylist profile already exists")
+
+    slug = generate_unique_slug(data.name, db)
+    bot_name = generate_bot_name(data.name)
 
     stylist = Stylist(
         name=data.name,
@@ -130,6 +127,8 @@ async def create_my_profile(
         services=[s.model_dump() for s in data.services],
         policies={"service_radius_miles": data.service_radius_miles},
         default_deposit_amount=data.default_deposit_amount,
+        slug=slug,
+        bot_name=bot_name,
     )
     _apply_location_from_zip(stylist, data.business_zip)
 
@@ -157,8 +156,8 @@ async def update_my_profile(
         current_stylist.services = [s.model_dump() for s in data.services]
     if data.default_deposit_amount is not None:
         current_stylist.default_deposit_amount = data.default_deposit_amount
-    if data.front_office_number is not None:
-        current_stylist.front_office_number = data.front_office_number
+    if data.bot_name is not None:
+        current_stylist.bot_name = data.bot_name
 
     policies = dict(current_stylist.policies or {})
     if data.service_radius_miles is not None:

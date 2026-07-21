@@ -8,34 +8,32 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     ENCRYPTION_KEY: str
     JWT_SECRET_KEY: str
-    
+
     # Google AI Studio / Gemini
     GOOGLE_AI_STUDIO_API_KEY: str
     GEMINI_MODEL: str = "gemini-1.5-pro"
-    
+
     # Google OAuth
     GOOGLE_CLIENT_ID: str
     GOOGLE_CLIENT_SECRET: str
     GOOGLE_REDIRECT_URI: str
-    
-    
+
     # Supabase
     SUPABASE_URL: str
     SUPABASE_SERVICE_ROLE_KEY: str
     DATABASE_URL: str
     SUPABASE_ANON_KEY: str
-    
+
     # Stripe Connect (platform-level)
     STRIPE_CLIENT_ID: str
     STRIPE_PLATFORM_SECRET_KEY: str
     STRIPE_WEBHOOK_SECRET: str
-    PLATFORM_FEE_PERCENT: float = 0.10  # 10% platform fee
-    
-    # Twilio (optional platform-level defaults)
-    TWILIO_ACCOUNT_SID: Optional[str] = None
-    TWILIO_AUTH_TOKEN: Optional[str] = None
-    TWILIO_MESSAGING_SERVICE_SID: Optional[str] = None
-    
+    PLATFORM_FEE_PERCENT: float = 0.10
+
+    # Resend (email notifications — placeholder, optional for dev)
+    RESEND_API_KEY: Optional[str] = None
+    EMAIL_FROM: str = "bookings@onechair.app"
+
     class Config:
         env_file = ".env"
         case_sensitive = True
@@ -44,10 +42,9 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
-# Validate critical settings at startup
+
 def validate_settings():
-    """Validate that all required settings are present."""
-    required_settings = [
+    required = [
         "ENCRYPTION_KEY",
         "JWT_SECRET_KEY",
         "GOOGLE_AI_STUDIO_API_KEY",
@@ -62,18 +59,12 @@ def validate_settings():
         "STRIPE_PLATFORM_SECRET_KEY",
         "STRIPE_WEBHOOK_SECRET",
     ]
-    
-    missing = []
-    for setting in required_settings:
-        value = getattr(settings, setting, None)
-        if not value:
-            missing.append(setting)
-    
+
+    missing = [s for s in required if not getattr(settings, s, None)]
     if missing:
         raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
-    
-    # Validate encryption keys are different
+
     if settings.ENCRYPTION_KEY == settings.JWT_SECRET_KEY:
-        raise ValueError("ENCRYPTION_KEY and JWT_SECRET_KEY must be different for security")
-    
+        raise ValueError("ENCRYPTION_KEY and JWT_SECRET_KEY must be different")
+
     return True

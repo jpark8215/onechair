@@ -4,6 +4,7 @@ import Dashboard from './pages/Dashboard'
 import Onboarding from './pages/Onboarding'
 import GoogleCallback from './pages/GoogleCallback'
 import StripeCallback from './pages/StripeCallback'
+import BookingPage from './pages/BookingPage'
 
 function App() {
   return (
@@ -14,6 +15,7 @@ function App() {
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/auth/google/callback" element={<GoogleCallback />} />
         <Route path="/auth/stripe/callback" element={<StripeCallback />} />
+        <Route path="/book/:slug" element={<BookingPage />} />
         <Route path="/" element={<Login />} />
       </Routes>
     </BrowserRouter>

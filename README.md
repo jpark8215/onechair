@@ -1,61 +1,73 @@
-# OneChair - AI Messaging Receptionist for Hair & Nail Stylists
+# OneChair — AI Booking Assistant for Stylists
 
-An automated SMS booking system powered by AI that lets stylists receive appointment requests via text message.
+A conversational web booking system for independent hair and nail stylists. Clients tap a shareable link and book through a chat widget — no app, no SMS friction, no number provisioning.
 
 ## How it works
 
-1. **Stylist signs up** via the dashboard and completes onboarding (profile, location, services).
-2. **Stylist connects integrations** in the dashboard: Twilio (SMS), Stripe (deposits), Google Calendar (optional).
-3. **Client texts the stylist's Twilio number** and is guided through booking via SMS.
-4. **Client shares their ZIP code** — saved on the conversation and used to calculate distance from the stylist's business location.
-5. **Client confirms and pays a deposit** — appointment is created and added to Google Calendar.
+1. **Stylist signs up** and completes onboarding (name, location, services).
+2. **OneChair auto-generates** a booking URL (`/book/sarah`) and a bot name (e.g. "Sarah's Snappy Gem").
+3. **Stylist shares the link** — Instagram bio, Google Business Profile, QR code, DM, anywhere.
+4. **Client opens the link** and chats with the AI assistant to book an appointment.
+5. **AI collects**: service → date/time → name → phone → email → confirmation → Stripe deposit.
+6. **On payment**: appointment is created, Google Calendar event added, confirmation emails sent to both client and stylist.
 
 ## Architecture
 
 ```
-Client SMS
-    │
-    ▼
-Twilio (inbound webhook → /api/webhooks/sms/{stylist_id})
-    │
-    ▼
-FastAPI backend
-    ├── /api/webhooks/sms/{stylist_id}   ← SMS conversation loop
-    ├── /api/webhooks/stripe             ← payment confirmations
-    ├── /api/stylists/me                 ← profile & location setup
-    ├── /api/auth/google/...             ← calendar OAuth
-    ├── /api/auth/stripe/...             ← Stripe Connect OAuth
-    └── /api/...                         ← dashboard API
+Client opens /book/sarah
+      │
+      ▼
+React chat widget
+      │  POST /book/{slug}/chat  (polling GET /book/{slug}/messages)
+      ▼
+FastAPI state machine (app/api/chat.py)
+      │
+      ├── Gemini AI (fallback responses)
+      ├── Google Calendar (availability check + event creation)
+      ├── Stripe Checkout (deposit link sent in chat)
+      └── Resend (confirmation emails — placeholder if no API key)
 
-    │           │           │
-    ▼           ▼           ▼
- Gemini    Google Cal    Supabase
- (AI       API (per      (Postgres +
- Studio)   stylist)      Auth)
-                │
-                ▼
-             Stripe Connect
-             (per stylist)
-                │
-                ▼
-           Twilio outbound
+Stripe webhook → /api/webhooks/stripe
+      │
+      ├── Creates Appointment record
+      ├── Creates Google Calendar event
+      ├── Emails client (confirmation)
+      └── Emails stylist (new booking alert)
 ```
 
 ## Project Structure
 
 ```
 onechair/
-├── backend/          # FastAPI application with Jinja2 templates
-│   ├── app/
-│   │   ├── api/      # API endpoints & frontend routes
-│   │   ├── core/     # Configuration, security, database
-│   │   ├── models/   # SQLAlchemy models
-│   │   ├── services/ # Business logic
-│   │   ├── templates/ # Jinja2 HTML templates
-│   │   ├── static/   # CSS and static assets
-│   │   └── webhooks/ # SMS handler
-│   └── pyproject.toml
-├── infra/docker/     # Docker Compose for local dev
+├── backend/
+│   └── app/
+│       ├── api/
+│       │   ├── book.py          ← public booking endpoints (no auth)
+│       │   ├── chat.py          ← conversation state machine
+│       │   ├── stylists.py      ← profile CRUD
+│       │   ├── appointments.py
+│       │   ├── stripe_webhooks.py
+│       │   ├── google_auth.py
+│       │   ├── stripe_auth.py
+│       │   └── auth.py
+│       ├── models/
+│       ├── services/
+│       │   ├── gemini.py
+│       │   ├── google_calendar.py
+│       │   ├── stripe.py
+│       │   └── resend.py        ← email notifications
+│       └── utils/
+│           ├── slug.py          ← slug + bot name generation
+│           └── datetime_parser.py
+├── frontend/
+│   └── src/
+│       ├── pages/
+│       │   ├── BookingPage.tsx  ← public chat widget
+│       │   ├── Dashboard.tsx
+│       │   ├── Onboarding.tsx
+│       │   ├── Login.tsx
+│       │   └── ...callbacks
+│       └── lib/api.ts
 ├── supabase_schema.sql
 ├── .env.example
 └── DEPLOYMENT.md
@@ -66,102 +78,94 @@ onechair/
 ### Prerequisites
 
 - Python 3.11+, Poetry
-- Docker (recommended) or local Python environment
-- Supabase project (Auth + Postgres)
+- Node 18+
+- Supabase project
 - Google AI Studio API key (Gemini)
 - Google OAuth credentials (Calendar)
-- Twilio account
 - Stripe Connect platform account
+- Resend API key (optional — emails log to stdout without one)
 
-### Local Development
-
-**Option 1: Docker (Recommended)**
-
-1. **Environment**
-   ```bash
-   cp .env.example .env
-   # Fill in Supabase, Stripe, Google, Twilio, and generate keys:
-   # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-   # python -c "import secrets; print(secrets.token_urlsafe(32))"
-   ```
-
-2. **Database** — run `supabase_schema.sql` in your Supabase SQL Editor.
-
-3. **Run with Docker**
-   ```bash
-   docker compose -f infra/docker/docker-compose.yml up --build
-   ```
-   - Application: http://localhost:8000
-   - API docs: http://localhost:8000/docs
-
-**Option 2: Local (without Docker)**
-
-1. **Environment** — same as above
-
-2. **Database** — run `supabase_schema.sql` in your Supabase SQL Editor.
-
-3. **Backend**
-   ```bash
-   cd backend
-   poetry install
-   poetry run uvicorn app.main:app --reload --app-dir .
-   ```
-   - Application: http://localhost:8000
-   - API docs: http://localhost:8000/docs
-
-### Stylist setup flow (dashboard)
-
-After sign-up, stylists complete onboarding then configure:
-
-| Setting | Where |
-|---------|-------|
-| Name, phone, city, business ZIP, services, deposit | Onboarding form |
-| Service radius (miles) | Dashboard → Setup → Location |
-| Twilio Account SID, Auth Token, phone number | Dashboard → Setup → Twilio |
-| Stripe Connect | Dashboard → Setup → Connect Stripe |
-| Google Calendar | Dashboard → Setup → Connect Google Calendar |
-
-Each stylist gets a unique SMS webhook URL shown in the dashboard:
-`{APP_URL}/api/webhooks/sms/{stylist_id}` — configure this in Twilio.
-
-OAuth redirects go to the frontend (`/auth/google/callback` and `/auth/stripe/callback`).
-
-### Client ZIP code flow (SMS)
-
-During booking, the AI asks for the client's ZIP code. It is stored on `conversations.customer_zip` and used with the stylist's business coordinates to calculate distance. Clients outside the stylist's configured service radius are politely declined.
-
-## Local Testing with Webhooks
+### Environment variables
 
 ```bash
-ngrok http 8000
+cp .env.example .env
 ```
 
-Use the ngrok URL for:
-- Twilio webhook: `https://<ngrok>/api/webhooks/sms/{stylist_id}`
-- Stripe webhook: `https://<ngrok>/api/webhooks/stripe`
-- `APP_URL` in `.env`
+Required:
+| Variable | Description |
+|---|---|
+| `ENCRYPTION_KEY` | Fernet key for encrypting tokens at rest |
+| `JWT_SECRET_KEY` | JWT signing key (must differ from ENCRYPTION_KEY) |
+| `GOOGLE_AI_STUDIO_API_KEY` | Gemini API key |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | Google Calendar OAuth |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` / `DATABASE_URL` | Supabase |
+| `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Stripe Connect |
 
-OAuth redirects go to the frontend (`FRONTEND_URL/auth/google/callback` and `/auth/stripe/callback`).
+Optional:
+| Variable | Description |
+|---|---|
+| `RESEND_API_KEY` | Resend email — logs to stdout if absent |
+| `EMAIL_FROM` | Sender address (default: `bookings@onechair.app`) |
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for production deployment.
+### Local development
 
-## Development Phases
+**Backend**
+```bash
+cd backend
+poetry install
+poetry run uvicorn app.main:app --reload --app-dir .
+```
 
-- **Phase 0**: Foundation — ✅ Complete
-- **Phase 1**: Stylist onboarding & dashboard setup — 🔄 In progress
-  - [x] Supabase Auth (sign in, sign up)
-  - [x] Stylist profile creation API
-  - [x] Dashboard setup UI (location, Twilio, Stripe, Calendar)
-  - [x] OAuth callback pages (frontend)
-- **Phase 2**: AI Conversation Engine — ✅ Mostly complete
-  - [x] Customer ZIP collection & distance check
-  - [x] Conversation state machine
-  - [x] Gemini fallback responses
-  - [ ] Full US ZIP centroid database
-- **Phase 3**: Payments & Confirmation — ✅ Complete
-- **Phase 4**: Reminders & Policy Enforcement — Pending
-- **Phase 5**: Dashboard polish — Pending
-- **Phase 6**: QA, Hardening & Launch — Pending
+**Frontend**
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### Database
+
+Run `supabase_schema.sql` in your Supabase SQL Editor.
+
+### Demo flow
+
+1. Sign up at `/login`
+2. Complete onboarding — profile, location, services
+3. Dashboard shows your booking URL: `http://localhost:5173/book/{slug}`
+4. Open the booking URL in another tab — chat widget loads instantly
+5. Go through the booking flow as a client
+
+No Stripe or Google Calendar required for the demo conversation.
+
+## Booking conversation states
+
+```
+INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
+     → COLLECTING_PHONE → COLLECTING_EMAIL → CONFIRMING
+     → AWAITING_PAYMENT → BOOKED
+```
+
+## Onboarding checklist (dashboard)
+
+| Step | Required |
+|---|---|
+| Name, phone, city, business ZIP, services | ✓ (onboarding form) |
+| Bot name | Auto-generated, editable in dashboard |
+| Stripe Connect | Required to collect deposits |
+| Google Calendar | Optional — enables availability checks |
+
+## Development status
+
+- [x] Web chat widget with polling
+- [x] Conversation state machine (service → datetime → name → phone → email → confirm → payment)
+- [x] Auto-generated slug + bot name
+- [x] Stripe deposit flow
+- [x] Google Calendar availability + event creation
+- [x] Resend email notifications (placeholder templates)
+- [ ] 48-hour reminder emails (cron job)
+- [ ] Calendar picker post-OAuth
+- [ ] Working hours enforcement
+- [ ] Dashboard appointment actions (cancel, reschedule)
 
 ## License
 

@@ -9,7 +9,7 @@ class WebhookLog(Base):
     __tablename__ = "webhook_logs"
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    webhook_type = Column(String, nullable=False)  # 'stripe' or 'twilio'
+    webhook_type = Column(String, nullable=False)  # e.g. 'stripe'
     webhook_id = Column(String, nullable=False, unique=True, index=True)
     processed = Column(String, nullable=False, default="pending")
     error_message = Column(Text, nullable=True)

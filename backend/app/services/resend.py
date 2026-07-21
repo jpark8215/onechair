@@ -1,0 +1,84 @@
+"""
+Resend email service — placeholder implementation.
+When RESEND_API_KEY is set, sends via Resend API.
+Without a key, logs the email to stdout (dev/demo mode).
+"""
+import logging
+import httpx
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+async def send_email(to: str, subject: str, html: str) -> bool:
+    """
+    Send a transactional email.
+
+    Returns True on success, False on failure (never raises — email is
+    best-effort for notifications).
+    """
+    if not settings.RESEND_API_KEY:
+        logger.info(
+            "[EMAIL PLACEHOLDER] to=%s subject=%s\n%s",
+            to, subject, html
+        )
+        return True
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+                json={
+                    "from": settings.EMAIL_FROM,
+                    "to": [to],
+                    "subject": subject,
+                    "html": html,
+                },
+            )
+            resp.raise_for_status()
+            return True
+    except Exception as e:
+        logger.error("Failed to send email to %s: %s", to, e)
+        return False
+
+
+# --- Simple HTML templates ---
+
+def booking_confirmation_html(
+    client_name: str,
+    service: str,
+    stylist_name: str,
+    start_time: str,
+    deposit_amount: float,
+) -> str:
+    return f"""
+<p>Hi {client_name},</p>
+<p>Your appointment is confirmed!</p>
+<ul>
+  <li><strong>Service:</strong> {service}</li>
+  <li><strong>Stylist:</strong> {stylist_name}</li>
+  <li><strong>Date/Time:</strong> {start_time}</li>
+  <li><strong>Deposit paid:</strong> ${deposit_amount:.2f}</li>
+</ul>
+<p>See you soon!</p>
+"""
+
+
+def new_booking_alert_html(
+    client_name: str,
+    client_email: str,
+    client_phone: str,
+    service: str,
+    start_time: str,
+) -> str:
+    return f"""
+<p>You have a new booking!</p>
+<ul>
+  <li><strong>Client:</strong> {client_name}</li>
+  <li><strong>Email:</strong> {client_email}</li>
+  <li><strong>Phone:</strong> {client_phone}</li>
+  <li><strong>Service:</strong> {service}</li>
+  <li><strong>Date/Time:</strong> {start_time}</li>
+</ul>
+"""

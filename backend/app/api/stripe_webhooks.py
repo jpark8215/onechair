@@ -8,157 +8,102 @@ from app.models.conversation import Conversation
 from app.models.stylist import Stylist
 from app.models.webhook_log import WebhookLog
 from app.services.google_calendar import google_calendar_service
+from app.services import resend
 from datetime import datetime, timedelta
-from app.core.security import decrypt_token
 
 router = APIRouter()
 
 
 @router.post("/webhooks/stripe")
 async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
-    """
-    Handle Stripe webhook events for payment confirmations.
-    """
     payload = await request.body()
     signature_header = request.headers.get("stripe-signature")
-    
+
     if not signature_header:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing stripe-signature header"
-        )
-    
-    # Verify webhook signature
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing stripe-signature header")
+
     try:
-        event = stripe_service.verify_webhook_signature(
-            payload,
-            signature_header,
-            settings.STRIPE_WEBHOOK_SECRET
-        )
+        event = stripe_service.verify_webhook_signature(payload, signature_header, settings.STRIPE_WEBHOOK_SECRET)
     except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid webhook signature: {e}"
-        )
-    
-    # Check idempotency - prevent duplicate processing
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid webhook signature: {e}")
+
     event_id = event.get("id")
+    webhook_log = None
     if event_id:
-        existing_log = db.query(WebhookLog).filter(
-            WebhookLog.webhook_type == "stripe",
-            WebhookLog.webhook_id == event_id
-        ).first()
-        
-        if existing_log:
-            # Already processed, return success
-            return {"status": "success", "message": "Webhook already processed"}
-        
-        # Log the webhook for idempotency
-        webhook_log = WebhookLog(
-            webhook_type="stripe",
-            webhook_id=event_id,
-            processed="processing"
-        )
+        if db.query(WebhookLog).filter(WebhookLog.webhook_type == "stripe", WebhookLog.webhook_id == event_id).first():
+            return {"status": "success", "message": "Already processed"}
+        webhook_log = WebhookLog(webhook_type="stripe", webhook_id=event_id, processed="processing")
         db.add(webhook_log)
         db.commit()
-    
-    # Handle the event
+
     try:
         if event["type"] == "checkout.session.completed":
-            await handle_checkout_session_completed(event["data"]["object"], db)
-        
-        # Mark as processed
-        if event_id:
+            await _handle_checkout_completed(event["data"]["object"], db)
+        if webhook_log:
             webhook_log.processed = "completed"
             db.commit()
     except Exception as e:
-        # Mark as failed
-        if event_id:
+        if webhook_log:
             webhook_log.processed = "failed"
             webhook_log.error_message = str(e)
             db.commit()
         raise
-    
+
     return {"status": "success"}
 
 
-async def handle_checkout_session_completed(session: dict, db: Session):
-    """
-    Handle successful checkout session completion.
-    Creates appointment and calendar event.
-    """
-    metadata = session.get("metadata", {})
-    conversation_id = metadata.get("conversation_id")
-    
+async def _handle_checkout_completed(session: dict, db: Session):
+    conversation_id = session.get("metadata", {}).get("conversation_id")
     if not conversation_id:
         return
-    
-    # Get conversation
-    conversation = db.query(Conversation).filter(
-        Conversation.id == conversation_id
-    ).first()
-    
+
+    conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
     if not conversation:
         return
-    
-    # Get stylist
-    stylist = db.query(Stylist).filter(
-        Stylist.id == conversation.stylist_id
-    ).first()
-    
+
+    stylist = db.query(Stylist).filter(Stylist.id == conversation.stylist_id).first()
     if not stylist:
         return
-    
-    # Extract collected data
+
     collected = conversation.collected
-    
-    # Parse datetime
     start_time = None
     end_time = None
     if "start_time" in collected:
         try:
             start_time = datetime.fromisoformat(collected["start_time"])
-        except:
+        except Exception:
             pass
     if "end_time" in collected:
         try:
             end_time = datetime.fromisoformat(collected["end_time"])
-        except:
+        except Exception:
             pass
-    
-    # Create appointment
-    # For now, create a default "custom" service if it doesn't exist
+
+    # Resolve or create service record
     from app.models.service import Service
     service_name = collected.get("service", "Service")
-    
-    # Try to find existing service by name for this stylist
     service = db.query(Service).filter(
-        Service.stylist_id == stylist.id,
-        Service.name == service_name
+        Service.stylist_id == stylist.id, Service.name == service_name
     ).first()
-    
-    # If not found, create a default custom service
     if not service:
         service = Service(
             stylist_id=stylist.id,
             name=service_name,
-            description="Custom service from conversation",
-            duration_minutes=60,
-            price_cents=int(session.get("amount_total", 2000))
+            description="Booked via chat",
+            duration_minutes=collected.get("service_duration_minutes", 60),
+            price_cents=int(session.get("amount_total", 2000)),
         )
         db.add(service)
         db.commit()
         db.refresh(service)
-    
+
     appointment = Appointment(
         stylist_id=stylist.id,
         conversation_id=conversation.id,
         client_name=collected.get("client_name", "Unknown"),
-        client_phone=conversation.customer_phone,
-        client_location=collected.get("zip_code"),
-        client_distance_miles=collected.get("distance_miles"),
+        client_phone=collected.get("client_phone", ""),
         service_id=service.id,
-        service_description=service.description,
+        service_description=service_name,
         start_time=start_time or datetime.utcnow(),
         end_time=end_time or (datetime.utcnow() + timedelta(hours=1)),
         status="confirmed",
@@ -166,38 +111,62 @@ async def handle_checkout_session_completed(session: dict, db: Session):
         deposit_status="paid",
         deposit_method="stripe",
         stripe_payment_intent=session.get("payment_intent"),
-        stripe_checkout_session=session.get("id")
+        stripe_checkout_session=session.get("id"),
     )
-    
     db.add(appointment)
     db.commit()
     db.refresh(appointment)
-    
-    # Create calendar event if connected
-    if stylist.google_refresh_token and start_time and end_time:
+
+    # Google Calendar event
+    if stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
         try:
-            if not stylist.google_calendar_id:
-                print(f"Calendar ID not set for stylist {stylist.id}, skipping calendar event creation")
-            else:
-                access_token = await google_calendar_service.get_valid_access_token(stylist, db)
-                calendar_event = await google_calendar_service.create_calendar_event(
-                    access_token=access_token,
-                    calendar_id=stylist.google_calendar_id,
-                    summary=f"{collected.get('service', 'Appointment')} - {collected.get('client_name', 'Client')}",
-                    description=f"Appointment for {collected.get('client_name', 'Client')}\nPhone: {conversation.customer_phone}",
-                    start_time=start_time,
-                    end_time=end_time,
-                    attendee_email=None
-                )
-                
-                # Update appointment with Google event ID
-                appointment.google_event_id = calendar_event.get("id")
-                db.commit()
+            access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+            cal_event = await google_calendar_service.create_calendar_event(
+                access_token=access_token,
+                calendar_id=stylist.google_calendar_id,
+                summary=f"{service_name} — {collected.get('client_name', 'Client')}",
+                description=(
+                    f"Client: {collected.get('client_name', '')}\n"
+                    f"Phone: {collected.get('client_phone', '')}\n"
+                    f"Email: {collected.get('client_email', '')}"
+                ),
+                start_time=start_time,
+                end_time=end_time,
+                attendee_email=collected.get("client_email"),
+            )
+            appointment.google_event_id = cal_event.get("id")
+            db.commit()
         except Exception as e:
-            print(f"Failed to create calendar event: {e}")
-    
-    # Update conversation state
+            print(f"Calendar event failed: {e}")
+
+    # Email notifications
+    client_email = collected.get("client_email", "")
+    start_str = start_time.strftime("%A, %b %d at %-I:%M %p") if start_time else collected.get("requested_datetime", "TBD")
+
+    if client_email:
+        await resend.send_email(
+            to=client_email,
+            subject=f"Confirmed: {service_name} with {stylist.name}",
+            html=resend.booking_confirmation_html(
+                client_name=collected.get("client_name", ""),
+                service=service_name,
+                stylist_name=stylist.name,
+                start_time=start_str,
+                deposit_amount=appointment.deposit_amount or 0,
+            ),
+        )
+
+    await resend.send_email(
+        to=stylist.email,
+        subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
+        html=resend.new_booking_alert_html(
+            client_name=collected.get("client_name", ""),
+            client_email=client_email,
+            client_phone=collected.get("client_phone", ""),
+            service=service_name,
+            start_time=start_str,
+        ),
+    )
+
     conversation.state = "BOOKED"
     db.commit()
-
-
