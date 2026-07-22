@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Book with {{ stylist_name }}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <style>
+    body { background: #f9fafb; }
+
+    .chat-wrap {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 1.5rem 1rem 2rem;
+    }
+
+    .chat-header {
+      width: 100%;
+      max-width: 480px;
+      background: #fff;
+      border-radius: 1rem;
+      padding: 1rem 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,.07);
+    }
+
+    .bot-avatar {
+      width: 2.5rem;
+      height: 2.5rem;
+      border-radius: 50%;
+      background: #e0e7ff;
+      color: #4f46e5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.1rem;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .bot-name { font-weight: 600; font-size: .95rem; color: #111827; line-height: 1.2; }
+    .bot-sub  { font-size: .75rem; color: #9ca3af; margin-top: .1rem; }
+
+    .chat-box {
+      width: 100%;
+      max-width: 480px;
+      background: #fff;
+      border-radius: 1rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,.07);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      flex: 1;
+    }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1.25rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: .6rem;
+      min-height: 300px;
+      max-height: 60vh;
+    }
+
+    .msg { display: flex; }
+    .msg.user  { justify-content: flex-end; }
+    .msg.bot   { justify-content: flex-start; }
+
+    .bubble {
+      max-width: 78%;
+      padding: .6rem 1rem;
+      border-radius: 1.1rem;
+      font-size: .875rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg.user .bubble {
+      background: #4f46e5;
+      color: #fff;
+      border-bottom-right-radius: .25rem;
+    }
+
+    .msg.bot .bubble {
+      background: #f3f4f6;
+      color: #111827;
+      border-bottom-left-radius: .25rem;
+    }
+
+    .bubble a { color: inherit; text-decoration: underline; word-break: break-all; }
+
+    .typing .bubble {
+      color: #9ca3af;
+      font-style: italic;
+    }
+
+    .chat-input {
+      border-top: 1px solid #f3f4f6;
+      padding: .75rem 1rem;
+      display: flex;
+      gap: .5rem;
+    }
+
+    .chat-input input {
+      flex: 1;
+      border: 1px solid #e5e7eb;
+      border-radius: 9999px;
+      padding: .5rem 1rem;
+      font-size: .875rem;
+      outline: none;
+    }
+
+    .chat-input input:focus {
+      border-color: #6366f1;
+      box-shadow: 0 0 0 3px rgba(99,102,241,.15);
+    }
+
+    .chat-input input:disabled { opacity: .5; }
+
+    .send-btn {
+      background: #4f46e5;
+      color: #fff;
+      border: none;
+      border-radius: 9999px;
+      padding: .5rem 1.1rem;
+      font-size: .875rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background .15s;
+      white-space: nowrap;
+    }
+
+    .send-btn:hover:not(:disabled)  { background: #4338ca; }
+    .send-btn:disabled { opacity: .4; cursor: default; }
+
+    .powered { margin-top: 1rem; font-size: .7rem; color: #d1d5db; }
+  </style>
+</head>
+<body>
+<div class="chat-wrap">
+
+  <!-- Header -->
+  <div class="chat-header">
+    <div class="bot-avatar" id="avatar">{{ bot_initial }}</div>
+    <div>
+      <div class="bot-name" id="bot-name">{{ bot_name }}</div>
+      <div class="bot-sub">Booking assistant for {{ stylist_name }}</div>
+    </div>
+  </div>
+
+  <!-- Chat window -->
+  <div class="chat-box">
+    <div class="messages" id="messages"></div>
+    <div class="chat-input">
+      <input id="input" type="text" placeholder="Type a message…" autocomplete="off" />
+      <button class="send-btn" id="send-btn" disabled>Send</button>
+    </div>
+  </div>
+
+  <div class="powered">Powered by OneChair</div>
+</div>
+
+<script>
+  const SLUG = {{ slug|tojson }};
+  const API  = '';   // same origin — backend serves this page
+
+  let conversationId = null;
+  let state = 'INIT';
+  let pollTimer = null;
+
+  const messagesEl = document.getElementById('messages');
+  const inputEl    = document.getElementById('input');
+  const sendBtn    = document.getElementById('send-btn');
+
+  // ── helpers ────────────────────────────────────────────────────────────
+
+  function linkify(text) {
+    return text.replace(/(https?:\/\/[^\s]+)/g,
+      '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  }
+
+  function appendMsg(role, content) {
+    const row = document.createElement('div');
+    row.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
+    const bub = document.createElement('div');
+    bub.className = 'bubble';
+    bub.innerHTML = linkify(content);
+    row.appendChild(bub);
+    messagesEl.appendChild(row);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return row;
+  }
+
+  function setDone() {
+    inputEl.disabled = true;
+    inputEl.placeholder = 'Booking complete';
+    sendBtn.disabled = true;
+    stopPoll();
+  }
+
+  function startPoll() {
+    if (pollTimer || !conversationId) return;
+    pollTimer = setInterval(async () => {
+      if (state === 'BOOKED' || state === 'ENDED') { stopPoll(); return; }
+      try {
+        const r = await fetch(`/book/${SLUG}/messages?conversation_id=${conversationId}`);
+        if (!r.ok) return;
+        const data = await r.json();
+        // Only update if state changed (server-side transitions like Stripe webhook)
+        if (data.state !== state) {
+          state = data.state;
+          // Re-render history from server
+          messagesEl.innerHTML = '';
+          (data.history || []).forEach(m => appendMsg(m.role, m.content));
+          if (state === 'BOOKED' || state === 'ENDED') setDone();
+        }
+      } catch (_) {}
+    }, 3000);
+  }
+
+  function stopPoll() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  // ── send ───────────────────────────────────────────────────────────────
+
+  async function send(text) {
+    if (!text || !conversationId) return;
+    appendMsg('user', text);
+    inputEl.value = '';
+    sendBtn.disabled = true;
+
+    const typingRow = appendMsg('bot', '…');
+    typingRow.classList.add('typing');
+
+    try {
+      const r = await fetch(`/book/${SLUG}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation_id: conversationId, message: text }),
+      });
+      const data = await r.json();
+      state = data.state;
+      typingRow.remove();
+      appendMsg('bot', data.reply);
+      if (state === 'BOOKED' || state === 'ENDED') setDone();
+    } catch (_) {
+      typingRow.remove();
+      appendMsg('bot', 'Something went wrong. Please try again.');
+    } finally {
+      if (state !== 'BOOKED' && state !== 'ENDED') sendBtn.disabled = false;
+    }
+  }
+
+  // ── init ───────────────────────────────────────────────────────────────
+
+  (async function init() {
+    try {
+      const r = await fetch(`/book/${SLUG}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: '__init__' }),
+      });
+      const data = await r.json();
+      conversationId = data.conversation_id;
+      state = data.state;
+      appendMsg('bot', data.reply);
+      inputEl.disabled = false;
+      sendBtn.disabled = false;
+      inputEl.focus();
+      startPoll();
+    } catch (_) {
+      appendMsg('bot', 'Could not connect. Please refresh the page.');
+    }
+  })();
+
+  // ── events ─────────────────────────────────────────────────────────────
+
+  sendBtn.addEventListener('click', () => {
+    const text = inputEl.value.trim();
+    if (text) send(text);
+  });
+
+  inputEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const text = inputEl.value.trim();
+      if (text) send(text);
+    }
+  });
+
+  inputEl.addEventListener('input', () => {
+    sendBtn.disabled = !inputEl.value.trim() || state === 'BOOKED' || state === 'ENDED';
+  });
+</script>
+</body>
+</html>

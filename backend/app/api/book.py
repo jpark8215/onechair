@@ -1,11 +1,12 @@
 """
 Public booking endpoints — no authentication required.
 
-GET  /book/{slug}              → stylist info for the chat widget
+GET  /book/{slug}              → booking page HTML (browser) or stylist info JSON (API)
 POST /book/{slug}/chat         → send a message, get a reply
 GET  /book/{slug}/messages     → poll for full conversation history
 """
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -16,6 +17,14 @@ from app.models.conversation import Conversation
 from app.api.chat import process_message
 
 router = APIRouter()
+
+# Templates injected by main.py at startup (same pattern as frontend.py)
+from fastapi.templating import Jinja2Templates
+_templates = None
+
+def set_templates(t: Jinja2Templates):
+    global _templates
+    _templates = t
 
 
 class ChatRequest(BaseModel):
@@ -30,28 +39,41 @@ class ChatResponse(BaseModel):
 
 
 @router.get("/book/{slug}")
-async def get_booking_page(slug: str, db: Session = Depends(get_db)):
+async def get_booking_page(slug: str, request: Request, db: Session = Depends(get_db)):
     """
-    Return public stylist info needed to render the booking chat widget.
-    No authentication required.
+    Browser requests → render the chat widget HTML page.
+    API requests (Accept: application/json) → return stylist info JSON.
     """
     stylist = db.query(Stylist).filter(Stylist.slug == slug).first()
     if not stylist:
         raise HTTPException(status_code=404, detail="Booking page not found")
 
-    return {
+    # Return JSON if the client explicitly wants it (e.g. the React dev frontend)
+    accept = request.headers.get("accept", "")
+    if "application/json" in accept and "text/html" not in accept:
+        return {
+            "stylist_name": stylist.name,
+            "bot_name": stylist.bot_name or f"{stylist.name}'s Assistant",
+            "location_city": stylist.location_city,
+            "services": [
+                {
+                    "name": s.get("name"),
+                    "duration_minutes": s.get("duration_minutes", 60),
+                    "price_cents": s.get("price_cents"),
+                }
+                for s in (stylist.services or [])
+            ],
+        }
+
+    # Render the server-side booking page
+    bot_name = stylist.bot_name or f"{stylist.name}'s Assistant"
+    return _templates.TemplateResponse("booking.html", {
+        "request": request,
+        "slug": slug,
         "stylist_name": stylist.name,
-        "bot_name": stylist.bot_name or f"{stylist.name}'s Assistant",
-        "location_city": stylist.location_city,
-        "services": [
-            {
-                "name": s.get("name"),
-                "duration_minutes": s.get("duration_minutes", 60),
-                "price_cents": s.get("price_cents"),
-            }
-            for s in (stylist.services or [])
-        ],
-    }
+        "bot_name": bot_name,
+        "bot_initial": bot_name[0].upper() if bot_name else "✦",
+    })
 
 
 @router.post("/book/{slug}/chat", response_model=ChatResponse)

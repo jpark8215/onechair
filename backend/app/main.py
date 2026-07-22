@@ -28,7 +28,9 @@ templates = Jinja2Templates(directory="app/templates")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 from app.api.frontend import set_templates
+from app.api.book import set_templates as set_book_templates
 set_templates(templates)
+set_book_templates(templates)
 
 app.add_middleware(
     CORSMiddleware,

@@ -349,7 +349,7 @@ async def dashboard_page(request: Request, tab: Optional[str] = None):
 
         return templates.TemplateResponse("dashboard.html", {
             "request": request,
-            "tab": tab or ("appointments" if checks.get("ready_for_bookings") else "setup"),
+            "tab": tab or "setup",
             "profile": profile,
             "checks": checks,
             "appointments": appointments,
@@ -387,12 +387,30 @@ async def dashboard_location_post(
                 "business_zip": business_zip,
                 "service_radius_miles": service_radius,
                 "default_deposit_amount": deposit_dollars * 100,
-                "bot_name": bot_name or None,
             },
             headers={"Authorization": f"Bearer {token}"},
         )
 
     return RedirectResponse(url="/dashboard?tab=setup&success=Settings+saved", status_code=303)
+
+
+@router.post("/dashboard/bot-name")
+async def dashboard_bot_name_post(
+    request: Request,
+    bot_name: str = Form(""),
+):
+    token = request.cookies.get("sb-access-token")
+    if not token:
+        return RedirectResponse(url="/login", status_code=303)
+
+    async with httpx.AsyncClient() as client:
+        await client.patch(
+            f"{settings.APP_URL}/api/stylists/me",
+            json={"bot_name": bot_name or None},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    return RedirectResponse(url="/dashboard?tab=setup&success=Assistant+name+saved", status_code=303)
 
 
 @router.post("/dashboard/services")
