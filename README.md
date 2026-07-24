@@ -127,6 +127,36 @@ npm run dev
 
 Run `supabase_schema.sql` in your Supabase SQL Editor.
 
+### Google Calendar OAuth Setup
+
+**One-time platform setup** (stylists connect via UI, no per-stylist configuration needed):
+
+1. Go to [Google Cloud Console](https://console.cloud.google.com)
+2. Create a project (or use existing)
+3. Enable Calendar API:
+   - APIs & Services → Library → search "Google Calendar API" → Enable
+4. Create OAuth 2.0 credentials:
+   - APIs & Services → Credentials → Create Credentials → OAuth client ID
+   - **Data type**: User data
+   - **Application type**: Web application
+   - **Name**: Any descriptive name (e.g., "OneChair Production")
+   - **Authorized redirect URIs**: 
+     - `http://localhost:5173/auth/google/callback` (for local dev)
+     - Your production URL later (e.g., `https://yourdomain.com/auth/google/callback`)
+5. Copy the Client ID and Client Secret
+6. Update your `.env` file:
+   ```bash
+   GOOGLE_CLIENT_ID=your-actual-client-id.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=your-actual-client-secret
+   GOOGLE_REDIRECT_URI=http://localhost:5173/auth/google/callback
+   ```
+
+**How stylists connect** (self-service):
+- Stylists click "Connect Google Calendar" in dashboard
+- Authorize via standard Google OAuth flow
+- Select which calendar to use
+- Tokens stored automatically per-stylist
+
 ### Demo flow
 
 1. Sign up at `/login`
@@ -163,7 +193,7 @@ INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
 - [x] Google Calendar availability + event creation
 - [x] Resend email notifications (placeholder templates)
 - [ ] 48-hour reminder emails (cron job)
-- [ ] Calendar picker post-OAuth
+- [x] Calendar picker post-OAuth
 - [ ] Working hours enforcement
 - [ ] Dashboard appointment actions (cancel, reschedule)
 

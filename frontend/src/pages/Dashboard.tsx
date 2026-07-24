@@ -37,6 +37,15 @@ export default function Dashboard() {
 
   useEffect(() => { loadDashboard() }, [])
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('connected') === 'stripe' || params.get('connected') === 'google') {
+      loadDashboard()
+      // Clean up URL
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+  }, [])
+
   const loadDashboard = async () => {
     setLoading(true)
     setError('')
