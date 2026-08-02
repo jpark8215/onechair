@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.services.stripe import stripe_service
+from app.services import stripe_service
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist
+from app.utils import check_stripe_connected
 from pydantic import BaseModel
 from typing import Optional, Dict
 
@@ -21,17 +22,13 @@ class CheckoutSessionCreate(BaseModel):
 @router.post("/payments/create-checkout-session")
 async def create_checkout_session(
     checkout_data: CheckoutSessionCreate,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
     Create a Stripe Checkout session for a payment.
     """
-    if not current_stylist.stripe_account_id or not current_stylist.stripe_onboarded:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Stylist has not connected Stripe account"
-        )
+    check_stripe_connected(current_stylist)
     
     # Create checkout session
     session = stripe_service.create_checkout_session(

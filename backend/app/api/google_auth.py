@@ -1,11 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
+from datetime import datetime, timedelta
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.security import encrypt_token
-from app.services.google_calendar import google_calendar_service
+from app.services import google_calendar_service
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist
+from app.utils import build_oauth_url, exchange_oauth_code
 from pydantic import BaseModel
 from typing import Optional
 
@@ -22,18 +25,17 @@ async def get_google_oauth_url():
     Get the Google OAuth URL for the user to initiate the OAuth flow.
     """
     from app.core.config import settings
-    from urllib.parse import urlencode
     
-    params = {
-        "client_id": settings.GOOGLE_CLIENT_ID,
-        "redirect_uri": settings.GOOGLE_REDIRECT_URI,
-        "scope": "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-        "response_type": "code",
-        "access_type": "offline",
-        "prompt": "consent"
-    }
-    
-    oauth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
+    oauth_url = build_oauth_url(
+        auth_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
+        client_id=settings.GOOGLE_CLIENT_ID,
+        redirect_uri=settings.GOOGLE_REDIRECT_URI,
+        scope="https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        additional_params={
+            "access_type": "offline",
+            "prompt": "consent"
+        }
+    )
     
     return {"oauth_url": oauth_url}
 
@@ -41,7 +43,7 @@ async def get_google_oauth_url():
 @router.post("/auth/google/callback")
 async def google_oauth_callback(
     oauth_data: GoogleOAuthCode,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
@@ -49,15 +51,20 @@ async def google_oauth_callback(
     Exchanges authorization code for tokens and stores them in the stylist record.
     """
     # Exchange code for tokens
-    tokens = await google_calendar_service.exchange_code_for_tokens(oauth_data.code)
+    tokens = await exchange_oauth_code(
+        token_endpoint="https://oauth2.googleapis.com/token",
+        code=oauth_data.code,
+        client_id=settings.GOOGLE_CLIENT_ID,
+        client_secret=settings.GOOGLE_CLIENT_SECRET,
+        redirect_uri=settings.GOOGLE_REDIRECT_URI
+    )
     
     # Encrypt tokens before storage
     encrypted_refresh = encrypt_token(tokens["refresh_token"])
     encrypted_access = encrypt_token(tokens["access_token"])
     
     # Calculate token expiry
-    from datetime import datetime, timedelta
-    expires_at = datetime.utcnow() + timedelta(seconds=tokens.get("expires_in", 3600))
+    expires_at = datetime.utcnow() + timedelta(seconds=int(tokens.get("expires_in", 3600)))
     
     # Update stylist record
     current_stylist.google_refresh_token = encrypted_refresh
@@ -78,7 +85,7 @@ async def google_oauth_callback(
 
 @router.delete("/auth/google/disconnect")
 async def google_oauth_disconnect(
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
@@ -95,7 +102,7 @@ async def google_oauth_disconnect(
 
 @router.get("/auth/google/calendars")
 async def list_google_calendars(
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
@@ -125,7 +132,7 @@ class UpdateCalendarId(BaseModel):
 @router.put("/auth/google/calendar")
 async def update_google_calendar(
     calendar_data: UpdateCalendarId,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """

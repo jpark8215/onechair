@@ -2,8 +2,11 @@
 Stripe service for payment processing.
 """
 import stripe
+import logging
 from app.core.config import settings
 from typing import Optional, Dict, Any
+
+logger = logging.getLogger(__name__)
 
 
 class StripeService:
@@ -23,7 +26,7 @@ class StripeService:
     ) -> stripe.checkout.Session:
         """
         Create a Stripe Checkout session for a stylist.
-        
+
         Args:
             stylist_stripe_account_id: The stylist's Stripe Connect account ID
             amount: Amount in cents
@@ -31,41 +34,50 @@ class StripeService:
             success_url: URL to redirect to on success
             cancel_url: URL to redirect to on cancel
             metadata: Optional metadata to attach to the session
-            
+
         Returns:
             Stripe Checkout Session object
+
+        Raises:
+            ValueError: If session creation fails
         """
         if not success_url:
             success_url = f"{settings.FRONTEND_URL}/payment/success"
         if not cancel_url:
             cancel_url = f"{settings.FRONTEND_URL}/payment/cancel"
-        
-        session = stripe.checkout.Session.create(
-            payment_intent_data={
-                "application_fee_amount": int(amount * settings.PLATFORM_FEE_PERCENT),
-                "transfer_data": {
-                    "destination": stylist_stripe_account_id
-                }
-            },
-            line_items=[
-                {
-                    "price_data": {
-                        "currency": currency,
-                        "product_data": {
-                            "name": "Appointment Deposit",
+
+        try:
+            session = stripe.checkout.Session.create(
+                payment_intent_data={
+                    "application_fee_amount": int(amount * settings.PLATFORM_FEE_PERCENT),
+                    "transfer_data": {
+                        "destination": stylist_stripe_account_id
+                    }
+                },
+                line_items=[
+                    {
+                        "price_data": {
+                            "currency": currency,
+                            "product_data": {
+                                "name": "Appointment Deposit",
+                            },
+                            "unit_amount": amount,
                         },
-                        "unit_amount": amount,
-                    },
-                    "quantity": 1,
-                }
-            ],
-            mode="payment",
-            success_url=success_url,
-            cancel_url=cancel_url,
-            metadata=metadata or {}
-        )
-        
-        return session
+                        "quantity": 1,
+                    }
+                ],
+                mode="payment",
+                success_url=success_url,
+                cancel_url=cancel_url,
+                metadata=metadata or {}
+            )
+            return session
+        except stripe.error.StripeError as e:
+            logger.error(f"Stripe checkout session creation failed: {e}")
+            raise ValueError(f"Failed to create payment session: {str(e)}")
+        except Exception as e:
+            logger.error(f"Unexpected error creating checkout session: {e}")
+            raise ValueError("An unexpected error occurred while creating the payment session")
     
     def verify_webhook_signature(
         self,
@@ -106,8 +118,18 @@ class StripeService:
             
         Returns:
             Stripe Payment Intent object
+
+        Raises:
+            ValueError: If payment intent retrieval fails
         """
-        return stripe.PaymentIntent.retrieve(payment_intent_id)
+        try:
+            return stripe.PaymentIntent.retrieve(payment_intent_id)
+        except stripe.error.StripeError as e:
+            logger.error(f"Stripe payment intent retrieval failed: {e}")
+            raise ValueError(f"Failed to retrieve payment intent: {str(e)}")
+        except Exception as e:
+            logger.error(f"Unexpected error retrieving payment intent: {e}")
+            raise ValueError("An unexpected error occurred while retrieving the payment intent")
 
 
 # Global instance

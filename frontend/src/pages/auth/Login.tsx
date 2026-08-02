@@ -26,8 +26,13 @@ export default function Login() {
       try {
         await apiGet('/api/stylists/me')
         navigate('/dashboard')
-      } catch {
-        navigate('/onboarding')
+      } catch (err: any) {
+        // Only redirect to onboarding if it's a 404 (no profile)
+        if (err?.status === 404 || err?.response?.status === 404) {
+          navigate('/onboarding')
+        } else {
+          setError(err?.message || 'Failed to load profile')
+        }
       }
     } catch (err: any) {
       setError(err.message)

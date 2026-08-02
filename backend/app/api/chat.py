@@ -9,9 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation
 from app.models.stylist import Stylist
-from app.services.gemini import gemini_service
-from app.services.google_calendar import google_calendar_service
-from app.utils.datetime_parser import parse_datetime
+from app.services import gemini_service, google_calendar_service, stripe_service, stripe_service
+from app.utils import parse_datetime
 import logging
 import re
 
@@ -225,7 +224,6 @@ async def _handle_confirm(
                 "Check your email for details."
             )
 
-        from app.services.stripe import stripe_service
         from app.models.service import Service
 
         collected = conversation.collected

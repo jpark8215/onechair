@@ -5,11 +5,15 @@ This service handles OAuth token management for Google Calendar API,
 including token refresh, event creation, and availability checking.
 """
 import httpx
+import logging
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from app.core.security import encrypt_token, decrypt_token
 from app.core.config import settings
+from app.utils import exchange_oauth_code
 from typing import Optional, Dict, Any
+
+logger = logging.getLogger(__name__)
 
 
 class GoogleCalendarOAuthService:
@@ -22,55 +26,66 @@ class GoogleCalendarOAuthService:
     async def exchange_code_for_tokens(self, code: str) -> Dict[str, Any]:
         """
         Exchange OAuth authorization code for access and refresh tokens.
-        
+
         Args:
             code: OAuth authorization code from Google
-            
+
         Returns:
             Dict with access_token, refresh_token, expires_in
+
+        Raises:
+            ValueError: If token exchange fails
         """
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                self.token_url,
-                data={
-                    "code": code,
-                    "client_id": settings.GOOGLE_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_CLIENT_SECRET,
-                    "redirect_uri": settings.GOOGLE_REDIRECT_URI,
-                    "grant_type": "authorization_code"
-                }
+        try:
+            return await exchange_oauth_code(
+                token_endpoint=self.token_url,
+                code=code,
+                client_id=settings.GOOGLE_CLIENT_ID,
+                client_secret=settings.GOOGLE_CLIENT_SECRET,
+                redirect_uri=settings.GOOGLE_REDIRECT_URI
             )
-            response.raise_for_status()
-            return response.json()
+        except Exception as e:
+            logger.error(f"Google OAuth token exchange failed: {e}")
+            raise ValueError(f"Failed to exchange OAuth code: {str(e)}")
     
     async def refresh_access_token(self, refresh_token: str) -> Dict[str, Any]:
         """
         Refresh an expired access token using the refresh token.
-        
+
         Args:
             refresh_token: Encrypted or plain refresh token
-            
+
         Returns:
             Dict with access_token, expires_in (and new refresh_token if provided)
+
+        Raises:
+            ValueError: If token refresh fails
         """
         # Decrypt if encrypted
         try:
             decrypted_token = decrypt_token(refresh_token)
-        except:
+        except Exception:
             decrypted_token = refresh_token
-        
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                self.token_url,
-                data={
-                    "refresh_token": decrypted_token,
-                    "client_id": settings.GOOGLE_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_CLIENT_SECRET,
-                    "grant_type": "refresh_token"
-                }
-            )
-            response.raise_for_status()
-            return response.json()
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    self.token_url,
+                    data={
+                        "refresh_token": decrypted_token,
+                        "client_id": settings.GOOGLE_CLIENT_ID,
+                        "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                        "grant_type": "refresh_token"
+                    }
+                )
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Google OAuth token refresh failed: {e}")
+            raise ValueError(f"Failed to refresh access token: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error during token refresh: {e}")
+            raise ValueError("An unexpected error occurred during token refresh")
     
     async def get_valid_access_token(self, stylist: Any, db: Session) -> str:
         """
@@ -127,7 +142,7 @@ class GoogleCalendarOAuthService:
     ) -> Dict[str, Any]:
         """
         Create an event in Google Calendar.
-        
+
         Args:
             access_token: Valid OAuth access token
             calendar_id: Google Calendar ID
@@ -136,9 +151,12 @@ class GoogleCalendarOAuthService:
             start_time: Event start time (datetime object)
             end_time: Event end time (datetime object)
             attendee_email: Optional attendee email
-            
+
         Returns:
             Created event data from Google Calendar API
+
+        Raises:
+            ValueError: If event creation fails
         """
         event_data = {
             "summary": summary,
@@ -152,21 +170,28 @@ class GoogleCalendarOAuthService:
                 "timeZone": "UTC"
             }
         }
-        
+
         if attendee_email:
             event_data["attendees"] = [{"email": attendee_email}]
-        
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                f"{self.calendar_api_base}/calendars/{calendar_id}/events",
-                headers={
-                    "Authorization": f"Bearer {access_token}",
-                    "Content-Type": "application/json"
-                },
-                json=event_data
-            )
-            response.raise_for_status()
-            return response.json()
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.calendar_api_base}/calendars/{calendar_id}/events",
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json"
+                    },
+                    json=event_data
+                )
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Google Calendar event creation failed: {e}")
+            raise ValueError(f"Failed to create calendar event: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error creating calendar event: {e}")
+            raise ValueError("An unexpected error occurred while creating the calendar event")
     
     async def check_availability(
         self,
@@ -177,34 +202,44 @@ class GoogleCalendarOAuthService:
     ) -> bool:
         """
         Check if a time slot is available in the calendar.
-        
+
         Args:
             access_token: Valid OAuth access token
             calendar_id: Google Calendar ID
             start_time: Start of time range to check
             end_time: End of time range to check
-            
+
         Returns:
             True if available (no conflicting events), False otherwise
+
+        Raises:
+            ValueError: If availability check fails
         """
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{self.calendar_api_base}/calendars/{calendar_id}/events",
-                headers={
-                    "Authorization": f"Bearer {access_token}"
-                },
-                params={
-                    "timeMin": start_time.isoformat(),
-                    "timeMax": end_time.isoformat(),
-                    "singleEvents": True,
-                    "orderBy": "startTime"
-                }
-            )
-            response.raise_for_status()
-            data = response.json()
-            
-            # If no events found, slot is available
-            return len(data.get("items", [])) == 0
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.get(
+                    f"{self.calendar_api_base}/calendars/{calendar_id}/events",
+                    headers={
+                        "Authorization": f"Bearer {access_token}"
+                    },
+                    params={
+                        "timeMin": start_time.isoformat(),
+                        "timeMax": end_time.isoformat(),
+                        "singleEvents": True,
+                        "orderBy": "startTime"
+                    }
+                )
+                response.raise_for_status()
+                data = response.json()
+
+                # If no events found, slot is available
+                return len(data.get("items", [])) == 0
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Google Calendar availability check failed: {e}")
+            raise ValueError(f"Failed to check calendar availability: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error checking availability: {e}")
+            raise ValueError("An unexpected error occurred while checking calendar availability")
 
     async def list_calendars(self, access_token: str) -> list[Dict[str, Any]]:
         """

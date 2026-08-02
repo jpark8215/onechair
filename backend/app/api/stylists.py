@@ -5,9 +5,10 @@ from typing import Any, Optional
 
 from app.core.database import get_db
 from app.core.supabase_auth import get_auth_user, get_current_stylist, AuthUser
+from app.core.config import settings
 from app.models.stylist import Stylist
-from app.services.location import get_zip_centroid
-from app.utils.slug import generate_unique_slug, generate_bot_name
+from app.services import get_zip_centroid
+from app.utils import generate_unique_slug, generate_bot_name
 
 router = APIRouter()
 
@@ -23,7 +24,7 @@ class StylistCreate(BaseModel):
     phone: str
     location_city: str
     business_zip: str = Field(min_length=5, max_length=5)
-    timezone: str = "America/Chicago"
+    timezone: str = None
     services: list[ServiceItem] = Field(default_factory=list)
     service_radius_miles: int = Field(default=30, ge=1, le=200)
     default_deposit_amount: int = Field(default=2000, ge=0)
@@ -122,7 +123,7 @@ async def create_my_profile(
         name=data.name,
         email=auth_user.email,
         phone=data.phone,
-        timezone=data.timezone,
+        timezone=data.timezone or settings.DEFAULT_TIMEZONE,
         location_city=data.location_city,
         services=[s.model_dump() for s in data.services],
         policies={"service_radius_miles": data.service_radius_miles},
@@ -160,13 +161,11 @@ async def update_my_profile(
         current_stylist.bot_name = data.bot_name
 
     policies = dict(current_stylist.policies or {})
-    if data.service_radius_miles is not None:
-        policies["service_radius_miles"] = data.service_radius_miles
     if data.business_zip is not None:
         _apply_location_from_zip(current_stylist, data.business_zip)
         policies = dict(current_stylist.policies or {})
-        if data.service_radius_miles is not None:
-            policies["service_radius_miles"] = data.service_radius_miles
+    if data.service_radius_miles is not None:
+        policies["service_radius_miles"] = data.service_radius_miles
     current_stylist.policies = policies
 
     db.commit()

@@ -15,7 +15,7 @@ class Appointment(Base):
     client_phone = Column(String, nullable=False)
     client_location = Column(String, nullable=True)
     client_distance_miles = Column(Numeric(10, 2), nullable=True)
-    service_id = Column(UUID(as_uuid=True), ForeignKey("services.id"), nullable=False)
+    service_name = Column(String, nullable=True)
     service_description = Column(Text, nullable=True)
     start_time = Column(DateTime(timezone=True), nullable=False)
     end_time = Column(DateTime(timezone=True), nullable=False)

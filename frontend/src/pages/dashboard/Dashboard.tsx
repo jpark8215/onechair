@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPatch } from '../../hooks/useApi'
 import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab } from '../../types'
 import SetupCard from '../../components/SetupCard'
+import BookingLinkCard from '../../components/BookingLinkCard'
+import SettingsForm from '../../components/SettingsForm'
 
 export default function Dashboard() {
   const [tab, setTab] = useState<Tab>('setup')
@@ -13,7 +15,6 @@ export default function Dashboard() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-  const [copied, setCopied] = useState(false)
   const navigate = useNavigate()
 
   // Settings form state
@@ -22,9 +23,6 @@ export default function Dashboard() {
   const [serviceRadius, setServiceRadius] = useState(30)
   const [depositDollars, setDepositDollars] = useState(20)
   const [botName, setBotName] = useState('')
-  const [serviceName, setServiceName] = useState('')
-  const [serviceDuration, setServiceDuration] = useState(60)
-  const [servicePrice, setServicePrice] = useState('')
   const [services, setServices] = useState<ServiceItem[]>([])
 
   useEffect(() => { loadDashboard() }, [])
@@ -33,7 +31,6 @@ export default function Dashboard() {
     const params = new URLSearchParams(window.location.search)
     if (params.get('connected') === 'stripe' || params.get('connected') === 'google') {
       loadDashboard()
-      // Clean up URL
       window.history.replaceState({}, '', window.location.pathname)
     }
   }, [])
@@ -107,20 +104,6 @@ export default function Dashboard() {
     }
   }
 
-  const addService = () => {
-    if (!serviceName.trim()) return
-    setServices([...services, {
-      name: serviceName.trim(),
-      duration_minutes: serviceDuration,
-      price_cents: servicePrice ? Math.round(parseFloat(servicePrice) * 100) : undefined,
-    }])
-    setServiceName('')
-    setServiceDuration(60)
-    setServicePrice('')
-  }
-
-  const removeService = (index: number) => setServices(services.filter((_, i) => i !== index))
-
   const handleSaveServices = async () => {
     setSaving(true); setError(''); setSuccess('')
     try {
@@ -132,15 +115,6 @@ export default function Dashboard() {
     } finally {
       setSaving(false)
     }
-  }
-
-  const copyBookingLink = () => {
-    const url = bookingUrl
-    if (!url) return
-    navigator.clipboard.writeText(url).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    })
   }
 
   if (loading) return <div className="p-8">Loading…</div>
@@ -180,192 +154,74 @@ export default function Dashboard() {
 
         {tab === 'setup' && checks && profile && (
           <>
-            {/* Booking link card */}
-            {bookingUrl && (
-              <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-5">
-                <h3 className="font-semibold text-indigo-900 mb-1">Your booking link</h3>
-                <p className="text-sm text-indigo-700 mb-3">Share this on Instagram, Google Business, or anywhere clients can tap it.</p>
-                <div className="flex gap-2 items-center">
-                  <code className="flex-1 bg-white border border-indigo-200 rounded px-3 py-2 text-sm text-indigo-800 break-all">
-                    {bookingUrl}
-                  </code>
-                  <button onClick={copyBookingLink}
-                    className="px-3 py-2 bg-indigo-600 text-white rounded text-sm hover:bg-indigo-700 whitespace-nowrap">
-                    {copied ? 'Copied!' : 'Copy'}
-                  </button>
-                  <a href={bookingUrl} target="_blank" rel="noopener"
-                    className="px-3 py-2 bg-white border border-indigo-300 text-indigo-700 rounded text-sm hover:bg-indigo-50 whitespace-nowrap">
-                    Preview
-                  </a>
-                </div>
-              </div>
-            )}
+            <BookingLinkCard bookingUrl={bookingUrl} />
 
-            {/* Setup checklist */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <SetupCard title="Profile" done={checks.profile_complete} />
               <SetupCard title="Location" done={checks.location_geocoded} />
               <SetupCard title="Services" done={checks.services_configured} />
-              <SetupCard title="Stripe payments" done={checks.stripe_connected} />
-              <SetupCard title="Google Calendar" done={checks.google_calendar_connected} optional />
-            </div>
-
-            {!checks.ready_for_bookings && (
-              <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded text-sm">
-                Complete profile, location, services, and Stripe to start accepting bookings.
-              </div>
-            )}
-
-            {/* Bot name */}
-            <div className="bg-white shadow rounded-lg p-6">
-              <h3 className="text-lg font-semibold mb-1">AI assistant name</h3>
-              <p className="text-sm text-gray-500 mb-4">This is what clients see in the chat widget. Auto-generated from your name — feel free to change it.</p>
-              <input
-                value={botName}
-                onChange={(e) => setBotName(e.target.value)}
-                placeholder="e.g. Sarah's Snappy Gem"
-                className="w-full sm:w-80 px-3 py-2 border border-gray-300 rounded-md text-sm mb-4"
+              <SetupCard 
+                title="Stripe payments" 
+                done={checks.stripe_connected} 
+                onConnect={handleConnectStripe}
+              />
+              <SetupCard 
+                title="Google Calendar" 
+                done={checks.google_calendar_connected} 
+                optional 
+                onConnect={handleConnectGoogle}
               />
             </div>
 
-            {/* Location */}
-            <div className="bg-white shadow rounded-lg p-6">
-              <h3 className="text-lg font-semibold mb-4">Location & booking settings</h3>
-              <div className="grid gap-4 sm:grid-cols-2 mb-4">
-                <input value={locationCity} onChange={(e) => setLocationCity(e.target.value)}
-                  placeholder="City" className="px-3 py-2 border border-gray-300 rounded-md text-sm" />
-                <input value={businessZip}
-                  onChange={(e) => setBusinessZip(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                  placeholder="Business ZIP" className="px-3 py-2 border border-gray-300 rounded-md text-sm" />
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">Service radius (miles)</label>
-                  <input type="number" value={serviceRadius} onChange={(e) => setServiceRadius(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">Default deposit ($)</label>
-                  <input type="number" min={0} value={depositDollars} onChange={(e) => setDepositDollars(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm" />
-                </div>
+            {!checks.ready_for_bookings && (
+              <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded">
+                Complete the setup checklist above to start accepting bookings.
               </div>
-              <button onClick={handleSaveSettings} disabled={saving}
-                className="px-4 py-2 bg-indigo-600 text-white rounded-md text-sm hover:bg-indigo-700 disabled:opacity-50">
-                Save settings
-              </button>
-            </div>
+            )}
 
-            {/* Services */}
-            <div className="bg-white shadow rounded-lg p-6">
-              <h3 className="text-lg font-semibold mb-4">Services</h3>
-              <div className="grid gap-2 sm:grid-cols-3 mb-2">
-                <input value={serviceName} onChange={(e) => setServiceName(e.target.value)}
-                  placeholder="Service name" className="px-3 py-2 border border-gray-300 rounded-md text-sm"
-                  onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addService())} />
-                <input type="number" value={serviceDuration} onChange={(e) => setServiceDuration(Number(e.target.value))}
-                  placeholder="Duration (min)" className="px-3 py-2 border border-gray-300 rounded-md text-sm" />
-                <input value={servicePrice} onChange={(e) => setServicePrice(e.target.value)}
-                  placeholder="Price ($ optional)" className="px-3 py-2 border border-gray-300 rounded-md text-sm" />
-              </div>
-              <button type="button" onClick={addService}
-                className="mb-4 px-4 py-2 bg-gray-100 text-gray-700 rounded-md text-sm hover:bg-gray-200">
-                Add service
-              </button>
-              {services.length > 0 ? (
-                <ul className="space-y-2 mb-4">
-                  {services.map((s, i) => (
-                    <li key={i} className="flex justify-between items-center bg-gray-50 px-3 py-2 rounded text-sm">
-                      <span>
-                        {s.name}
-                        <span className="text-gray-400 ml-2">{s.duration_minutes} min</span>
-                        {s.price_cents != null && (
-                          <span className="text-gray-400 ml-2">${(s.price_cents / 100).toFixed(0)}</span>
-                        )}
-                      </span>
-                      <button onClick={() => removeService(i)} className="text-red-500 text-xs">Remove</button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-gray-400 mb-4">No services yet.</p>
-              )}
-              <button onClick={handleSaveServices} disabled={saving}
-                className="px-4 py-2 bg-indigo-600 text-white rounded-md text-sm hover:bg-indigo-700 disabled:opacity-50">
-                Save services
-              </button>
-            </div>
-
-            {/* Integrations */}
-            <div className="grid gap-6 sm:grid-cols-2">
-              <div className="bg-white shadow rounded-lg p-6">
-                <h3 className="font-semibold mb-1">Stripe Connect</h3>
-                <p className="text-sm text-gray-500 mb-4">
-                  Collect appointment deposits. OneChair takes a {' '}
-                  <span className="font-medium">10% platform fee</span> per transaction.
-                </p>
-                {profile.stripe_onboarded ? (
-                  <span className="text-green-600 text-sm font-medium">✓ Connected</span>
-                ) : (
-                  <button onClick={handleConnectStripe}
-                    className="px-4 py-2 bg-purple-600 text-white rounded-md text-sm hover:bg-purple-700">
-                    Connect Stripe
-                  </button>
-                )}
-              </div>
-
-              <div className="bg-white shadow rounded-lg p-6">
-                <h3 className="font-semibold mb-1">Google Calendar</h3>
-                <p className="text-sm text-gray-500 mb-4">Check availability and add bookings automatically. Optional but recommended.</p>
-                {profile.google_calendar_connected ? (
-                  <span className="text-green-600 text-sm font-medium">✓ Connected</span>
-                ) : (
-                  <button onClick={handleConnectGoogle}
-                    className="px-4 py-2 bg-blue-600 text-white rounded-md text-sm hover:bg-blue-700">
-                    Connect Google Calendar
-                  </button>
-                )}
-              </div>
-            </div>
+            <SettingsForm
+              locationCity={locationCity}
+              setLocationCity={setLocationCity}
+              businessZip={businessZip}
+              setBusinessZip={setBusinessZip}
+              serviceRadius={serviceRadius}
+              setServiceRadius={setServiceRadius}
+              depositDollars={depositDollars}
+              setDepositDollars={setDepositDollars}
+              botName={botName}
+              setBotName={setBotName}
+              services={services}
+              setServices={setServices}
+              saving={saving}
+              onSaveSettings={handleSaveSettings}
+              onSaveServices={handleSaveServices}
+            />
           </>
         )}
 
         {tab === 'appointments' && (
-          <div>
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">Appointments</h2>
-            <p className="text-gray-500 text-sm mb-6">Bookings confirmed via chat widget</p>
+          <div className="bg-white shadow rounded-lg p-6">
+            <h2 className="text-lg font-semibold mb-4">Appointments</h2>
             {appointments.length === 0 ? (
-              <div className="text-center py-12 bg-white rounded-lg shadow">
-                <p className="text-gray-500">No appointments yet</p>
-                <p className="text-xs text-gray-400 mt-1">They appear here after clients complete the chat booking and pay the deposit</p>
-              </div>
+              <p className="text-gray-500">No appointments yet.</p>
             ) : (
-              <div className="bg-white shadow rounded-lg overflow-hidden">
-                <table className="min-w-full divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
-                    <tr>
-                      {['Client', 'Service', 'Date & Time', 'Status', 'Deposit'].map((h) => (
-                        <th key={h} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200">
-                    {appointments.map((a) => (
-                      <tr key={a.id}>
-                        <td className="px-6 py-4">
-                          <div className="text-sm font-medium">{a.client_name}</div>
-                          <div className="text-xs text-gray-400">{a.client_phone}</div>
-                        </td>
-                        <td className="px-6 py-4 text-sm">{a.service_description}</td>
-                        <td className="px-6 py-4 text-sm">{new Date(a.start_time).toLocaleString()}</td>
-                        <td className="px-6 py-4">
-                          <span className={`px-2 py-1 text-xs rounded-full ${a.status === 'confirmed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                            {a.status}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-sm">${a.deposit_amount}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="space-y-3">
+                {appointments.map((appt) => (
+                  <div key={appt.id} className="border border-gray-200 rounded p-4">
+                    <div className="font-medium">{appt.client_name}</div>
+                    <div className="text-sm text-gray-500">{new Date(appt.start_time).toLocaleString()}</div>
+                    <div className="text-sm text-gray-500">{appt.service_name || 'Service'}</div>
+                    <div className="mt-2">
+                      <span className={`px-2 py-1 rounded text-xs ${
+                        appt.status === 'confirmed' ? 'bg-green-100 text-green-800' :
+                        appt.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                        'bg-gray-100 text-gray-800'
+                      }`}>
+                        {appt.status}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>

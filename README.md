@@ -49,25 +49,43 @@ onechair/
 │       │   ├── stripe_webhooks.py
 │       │   ├── google_auth.py
 │       │   ├── stripe_auth.py
-│       │   └── auth.py
+│       │   ├── auth.py
+│       │   ├── calendar.py
+│       │   ├── payments.py
+│       │   ├── conversations.py
+│       │   └── frontend.py
+│       ├── core/
+│       │   ├── config.py
+│       │   ├── database.py
+│       │   ├── security.py      ← token encryption only
+│       │   ├── supabase_auth.py
+│       │   └── exceptions.py    ← custom error classes
 │       ├── models/
 │       ├── services/
 │       │   ├── gemini.py
 │       │   ├── google_calendar.py
 │       │   ├── stripe.py
-│       │   └── resend.py        ← email notifications
+│       │   ├── resend.py        ← email notifications
+│       │   └── location.py      ← ZIP geocoding
 │       └── utils/
+│           ├── oauth.py          ← OAuth utilities
+│           ├── decorators.py    ← validation helpers
 │           ├── slug.py          ← slug + bot name generation
 │           └── datetime_parser.py
 ├── frontend/
 │   └── src/
+│       ├── components/
+│       │   ├── SetupCard.tsx
+│       │   ├── BookingLinkCard.tsx
+│       │   └── SettingsForm.tsx
 │       ├── pages/
 │       │   ├── BookingPage.tsx  ← public chat widget
 │       │   ├── Dashboard.tsx
 │       │   ├── Onboarding.tsx
 │       │   ├── Login.tsx
 │       │   └── ...callbacks
-│       └── lib/api.ts
+│       └── hooks/
+│           └── useApi.ts
 ├── supabase_schema.sql
 ├── .env.example
 └── DEPLOYMENT.md
@@ -95,7 +113,6 @@ Required:
 | Variable | Description |
 |---|---|
 | `ENCRYPTION_KEY` | Fernet key for encrypting tokens at rest |
-| `JWT_SECRET_KEY` | JWT signing key (must differ from ENCRYPTION_KEY) |
 | `GOOGLE_AI_STUDIO_API_KEY` | Gemini API key |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | Google Calendar OAuth |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` / `DATABASE_URL` | Supabase |
@@ -104,6 +121,7 @@ Required:
 Optional:
 | Variable | Description |
 |---|---|
+| `DEFAULT_TIMEZONE` | Default timezone for new stylists (default: America/Chicago) |
 | `RESEND_API_KEY` | Resend email — logs to stdout if absent |
 | `EMAIL_FROM` | Sender address (default: `bookings@onechair.app`) |
 
@@ -196,6 +214,9 @@ INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
 - [x] Calendar picker post-OAuth
 - [ ] Working hours enforcement
 - [ ] Dashboard appointment actions (cancel, reschedule)
+- [x] Code organization and refactoring
+- [x] Error handling improvements
+- [x] Configurable timezone support
 
 ## License
 

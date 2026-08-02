@@ -6,8 +6,8 @@ class Settings(BaseSettings):
     # App
     APP_URL: str = "http://localhost:8000"
     FRONTEND_URL: str = "http://localhost:5173"
+    DEFAULT_TIMEZONE: str = "America/Chicago"
     ENCRYPTION_KEY: str
-    JWT_SECRET_KEY: str
 
     # Google AI Studio / Gemini
     GOOGLE_AI_STUDIO_API_KEY: str
@@ -46,7 +46,6 @@ settings = Settings()
 def validate_settings():
     required = [
         "ENCRYPTION_KEY",
-        "JWT_SECRET_KEY",
         "GOOGLE_AI_STUDIO_API_KEY",
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
@@ -63,8 +62,5 @@ def validate_settings():
     missing = [s for s in required if not getattr(settings, s, None)]
     if missing:
         raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
-
-    if settings.ENCRYPTION_KEY == settings.JWT_SECRET_KEY:
-        raise ValueError("ENCRYPTION_KEY and JWT_SECRET_KEY must be different")
 
     return True

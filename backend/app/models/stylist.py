@@ -12,7 +12,7 @@ class Stylist(Base):
     name = Column(String, nullable=False)
     email = Column(String, unique=True, nullable=False, index=True)
     phone = Column(String, nullable=False)
-    timezone = Column(String, nullable=False, default="America/Chicago")
+    timezone = Column(String, nullable=False)
     location_city = Column(String, nullable=False)
     location_lat = Column(Float, nullable=True)
     location_lng = Column(Float, nullable=True)

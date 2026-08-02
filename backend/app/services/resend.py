@@ -10,49 +10,50 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
-async def send_email(to: str, subject: str, html: str) -> bool:
-    """
-    Send a transactional email.
+class ResendService:
+    """Service for sending transactional emails via Resend."""
+    
+    async def send_email(self, to: str, subject: str, html: str) -> bool:
+        """
+        Send a transactional email.
 
-    Returns True on success, False on failure (never raises — email is
-    best-effort for notifications).
-    """
-    if not settings.RESEND_API_KEY:
-        logger.info(
-            "[EMAIL PLACEHOLDER] to=%s subject=%s\n%s",
-            to, subject, html
-        )
-        return True
-
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                "https://api.resend.com/emails",
-                headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
-                json={
-                    "from": settings.EMAIL_FROM,
-                    "to": [to],
-                    "subject": subject,
-                    "html": html,
-                },
+        Returns True on success, False on failure (never raises — email is
+        best-effort for notifications).
+        """
+        if not settings.RESEND_API_KEY:
+            logger.info(
+                "[EMAIL PLACEHOLDER] to=%s subject=%s\n%s",
+                to, subject, html
             )
-            resp.raise_for_status()
             return True
-    except Exception as e:
-        logger.error("Failed to send email to %s: %s", to, e)
-        return False
 
-
-# --- Simple HTML templates ---
-
-def booking_confirmation_html(
-    client_name: str,
-    service: str,
-    stylist_name: str,
-    start_time: str,
-    deposit_amount: float,
-) -> str:
-    return f"""
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+                    json={
+                        "from": settings.EMAIL_FROM,
+                        "to": [to],
+                        "subject": subject,
+                        "html": html,
+                    },
+                )
+                resp.raise_for_status()
+                return True
+        except Exception as e:
+            logger.error("Failed to send email to %s: %s", to, e)
+            return False
+    
+    def booking_confirmation_html(
+        self,
+        client_name: str,
+        service: str,
+        stylist_name: str,
+        start_time: str,
+        deposit_amount: float,
+    ) -> str:
+        return f"""
 <p>Hi {client_name},</p>
 <p>Your appointment is confirmed!</p>
 <ul>
@@ -64,15 +65,15 @@ def booking_confirmation_html(
 <p>See you soon!</p>
 """
 
-
-def new_booking_alert_html(
-    client_name: str,
-    client_email: str,
-    client_phone: str,
-    service: str,
-    start_time: str,
-) -> str:
-    return f"""
+    def new_booking_alert_html(
+        self,
+        client_name: str,
+        client_email: str,
+        client_phone: str,
+        service: str,
+        start_time: str,
+    ) -> str:
+        return f"""
 <p>You have a new booking!</p>
 <ul>
   <li><strong>Client:</strong> {client_name}</li>
@@ -82,3 +83,7 @@ def new_booking_alert_html(
   <li><strong>Date/Time:</strong> {start_time}</li>
 </ul>
 """
+
+
+# Global instance
+resend_service = ResendService()

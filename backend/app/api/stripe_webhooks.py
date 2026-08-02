@@ -2,13 +2,11 @@ from fastapi import APIRouter, Request, HTTPException, status, Depends
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
-from app.services.stripe import stripe_service
+from app.services import stripe_service, google_calendar_service, resend_service
 from app.models.appointment import Appointment
 from app.models.conversation import Conversation
 from app.models.stylist import Stylist
 from app.models.webhook_log import WebhookLog
-from app.services.google_calendar import google_calendar_service
-from app.services import resend
 from datetime import datetime, timedelta
 
 router = APIRouter()
@@ -102,8 +100,8 @@ async def _handle_checkout_completed(session: dict, db: Session):
         conversation_id=conversation.id,
         client_name=collected.get("client_name", "Unknown"),
         client_phone=collected.get("client_phone", ""),
-        service_id=service.id,
-        service_description=service_name,
+        service_name=service_name,
+        service_description=service.description if service.description else f"{service_name} ({service.duration_minutes} min)",
         start_time=start_time or datetime.utcnow(),
         end_time=end_time or (datetime.utcnow() + timedelta(hours=1)),
         status="confirmed",
@@ -144,10 +142,10 @@ async def _handle_checkout_completed(session: dict, db: Session):
     start_str = start_time.strftime("%A, %b %d at %-I:%M %p") if start_time else collected.get("requested_datetime", "TBD")
 
     if client_email:
-        await resend.send_email(
+        await resend_service.send_email(
             to=client_email,
             subject=f"Confirmed: {service_name} with {stylist.name}",
-            html=resend.booking_confirmation_html(
+            html=resend_service.booking_confirmation_html(
                 client_name=collected.get("client_name", ""),
                 service=service_name,
                 stylist_name=stylist.name,
@@ -156,10 +154,10 @@ async def _handle_checkout_completed(session: dict, db: Session):
             ),
         )
 
-    await resend.send_email(
+    await resend_service.send_email(
         to=stylist.email,
         subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
-        html=resend.new_booking_alert_html(
+        html=resend_service.new_booking_alert_html(
             client_name=collected.get("client_name", ""),
             client_email=client_email,
             client_phone=collected.get("client_phone", ""),

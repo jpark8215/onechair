@@ -4,8 +4,11 @@ Gemini AI service for conversation handling using Google AI Studio API.
 This service handles AI-powered conversation for the SMS booking system.
 """
 import httpx
+import logging
 from app.core.config import settings
 from typing import List, Dict, Any, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiAIService:
@@ -22,41 +25,54 @@ class GeminiAIService:
     ) -> str:
         """
         Generate a response from Gemini AI.
-        
+
         Args:
             messages: List of message dicts with 'role' and 'content'
             system_instruction: Optional system instruction for the AI
-            
+
         Returns:
             Generated text response
+
+        Raises:
+            ValueError: If response generation fails
         """
         payload = {
             "contents": messages
         }
-        
+
         if system_instruction:
             payload["systemInstruction"] = {
                 "parts": [{"text": system_instruction}]
             }
-        
+
         params = {"key": self.api_key}
-        
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                self.api_url,
-                params=params,
-                json=payload
-            )
-            response.raise_for_status()
-            data = response.json()
-            
-            # Extract the generated text
-            if "candidates" in data and len(data["candidates"]) > 0:
-                content = data["candidates"][0].get("content", {})
-                if "parts" in content and len(content["parts"]) > 0:
-                    return content["parts"][0].get("text", "")
-            
-            return "I apologize, but I couldn't generate a response. Please try again."
+
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    self.api_url,
+                    params=params,
+                    json=payload
+                )
+                response.raise_for_status()
+                data = response.json()
+
+                # Extract the generated text
+                if "candidates" in data and len(data["candidates"]) > 0:
+                    content = data["candidates"][0].get("content", {})
+                    if "parts" in content and len(content["parts"]) > 0:
+                        return content["parts"][0].get("text", "")
+
+                return "I apologize, but I couldn't generate a response. Please try again."
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Gemini AI request failed: {e}")
+            raise ValueError(f"Failed to generate AI response: {e.response.status_code}")
+        except httpx.TimeoutException:
+            logger.error("Gemini AI request timed out")
+            raise ValueError("AI response generation timed out. Please try again.")
+        except Exception as e:
+            logger.error(f"Unexpected error generating AI response: {e}")
+            raise ValueError("An unexpected error occurred while generating the AI response")
     
     def build_conversation_messages(
         self,

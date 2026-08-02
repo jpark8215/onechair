@@ -5,7 +5,7 @@ from typing import Optional
 from app.core.database import get_db
 from app.models.appointment import Appointment
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -22,7 +22,7 @@ class AppointmentReschedule(BaseModel):
 
 @router.get("/appointments")
 async def list_appointments(
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db),
     status_filter: Optional[str] = None,
     limit: int = 50,
@@ -55,7 +55,7 @@ async def list_appointments(
 @router.get("/appointments/{appointment_id}")
 async def get_appointment(
     appointment_id: str,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
@@ -79,7 +79,7 @@ async def get_appointment(
 async def update_appointment(
     appointment_id: str,
     update_data: AppointmentUpdate,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
@@ -109,7 +109,7 @@ async def update_appointment(
 async def reschedule_appointment(
     appointment_id: str,
     reschedule_data: AppointmentReschedule,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
@@ -140,7 +140,7 @@ async def reschedule_appointment(
 @router.delete("/appointments/{appointment_id}")
 async def cancel_appointment(
     appointment_id: str,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """

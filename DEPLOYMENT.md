@@ -10,14 +10,27 @@ For testing the application locally using Docker:
 
 ```bash
 cp .env.example .env
-# Fill in Supabase, Stripe, Google, Twilio, and generate keys:
+# Fill in Supabase, Stripe, Google, and generate encryption key:
 # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 ### 2. Set up database
 
 Run `supabase_schema.sql` in your Supabase SQL Editor to create all tables.
+
+**Note:** If you have an existing database, run these migration commands to update the schema:
+```sql
+-- Remove default from stylists.timezone
+ALTER TABLE stylists ALTER COLUMN timezone DROP DEFAULT;
+
+-- Replace service_id FK with service_name in appointments
+ALTER TABLE appointments DROP CONSTRAINT fk_appointments_service;
+ALTER TABLE appointments DROP COLUMN service_id;
+ALTER TABLE appointments ADD COLUMN service_name VARCHAR;
+
+-- Update any existing NULL timezone values
+UPDATE stylists SET timezone = 'America/Chicago' WHERE timezone IS NULL;
+```
 
 ### 3. Run with Docker
 
@@ -33,7 +46,7 @@ Note: Docker setup only includes the backend. Frontend should be run separately 
 
 ### 4. Test webhooks with ngrok
 
-For testing Twilio and Stripe webhooks locally:
+For testing Stripe webhooks locally:
 
 ```bash
 ngrok http 8000
@@ -41,7 +54,6 @@ ngrok http 8000
 
 Use the ngrok URL for:
 - `APP_URL` in `.env`
-- Twilio webhook URL
 - Stripe webhook URL
 - Google OAuth redirect URI
 
@@ -100,14 +112,14 @@ Update the following variables:
 - `SUPABASE_ANON_KEY` - Your Supabase anon key
 - `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
 - `FRONTEND_URL` - Your domain
+- `DEFAULT_TIMEZONE` - Default timezone for new stylists (default: America/Chicago)
 - `ENCRYPTION_KEY` - For encrypting stylist credentials in database
-- `JWT_SECRET_KEY` - For JWT signing (must differ from ENCRYPTION_KEY)
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar OAuth flows)
 - `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
 - `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
 - `PLATFORM_FEE_PERCENT` - Platform fee percentage (default 0.10 for 10%)
 
-**Note:** Individual stylists configure their own Google Calendar, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
+**Note:** Individual stylists configure their own Google Calendar and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
 
 ### 5. Build and start containers
 
@@ -121,6 +133,20 @@ Run the Supabase schema SQL file in your Supabase project:
 1. Go to Supabase Dashboard → SQL Editor
 2. Open `supabase_schema.sql` from the repository
 3. Execute the SQL to create all tables
+
+**Note:** If you have an existing database, run these migration commands to update the schema:
+```sql
+-- Remove default from stylists.timezone
+ALTER TABLE stylists ALTER COLUMN timezone DROP DEFAULT;
+
+-- Replace service_id FK with service_name in appointments
+ALTER TABLE appointments DROP CONSTRAINT fk_appointments_service;
+ALTER TABLE appointments DROP COLUMN service_id;
+ALTER TABLE appointments ADD COLUMN service_name VARCHAR;
+
+-- Update any existing NULL timezone values
+UPDATE stylists SET timezone = 'America/Chicago' WHERE timezone IS NULL;
+```
 
 ### 7. Configure Nginx reverse proxy
 
@@ -236,14 +262,14 @@ Update the following variables:
 - `SUPABASE_ANON_KEY` - Your Supabase anon key
 - `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
 - `FRONTEND_URL` - Your domain
+- `DEFAULT_TIMEZONE` - Default timezone for new stylists (default: America/Chicago)
 - `ENCRYPTION_KEY` - For encrypting stylist credentials in database
-- `JWT_SECRET_KEY` - For JWT signing (must differ from ENCRYPTION_KEY)
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar OAuth flows)
 - `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
 - `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
 - `PLATFORM_FEE_PERCENT` - Platform fee percentage (default 0.10 for 10%)
 
-**Note:** Individual stylists configure their own Google Calendar, Twilio, and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
+**Note:** Individual stylists configure their own Google Calendar and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
 
 ### 7. Set up database schema
 

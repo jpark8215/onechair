@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS stylists (
     name VARCHAR NOT NULL,
     email VARCHAR NOT NULL UNIQUE,
     phone VARCHAR NOT NULL,
-    timezone VARCHAR NOT NULL DEFAULT 'America/Chicago',
+    timezone VARCHAR NOT NULL,
     location_city VARCHAR NOT NULL,
     location_lat DOUBLE PRECISION,
     location_lng DOUBLE PRECISION,
@@ -37,6 +37,8 @@ CREATE INDEX IF NOT EXISTS ix_stylists_email ON stylists(email);
 CREATE INDEX IF NOT EXISTS ix_stylists_slug ON stylists(slug);
 
 -- ─── Services ─────────────────────────────────────────────────────────────────
+-- Note: Services are now stored as JSON in stylists.services column
+-- This table is kept for legacy support but can be removed in future migration
 CREATE TABLE IF NOT EXISTS services (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     stylist_id UUID NOT NULL,
@@ -80,7 +82,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     client_phone VARCHAR NOT NULL DEFAULT '',
     client_location VARCHAR,
     client_distance_miles NUMERIC(10, 2),
-    service_id UUID NOT NULL,
+    service_name VARCHAR,
     service_description TEXT,
     start_time TIMESTAMPTZ NOT NULL,
     end_time TIMESTAMPTZ NOT NULL,
@@ -95,8 +97,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT fk_appointments_stylist FOREIGN KEY (stylist_id) REFERENCES stylists(id) ON DELETE CASCADE,
-    CONSTRAINT fk_appointments_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
-    CONSTRAINT fk_appointments_service FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE RESTRICT
+    CONSTRAINT fk_appointments_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS ix_appointments_stylist_id ON appointments(stylist_id);
@@ -150,3 +151,17 @@ CREATE TRIGGER update_services_updated_at      BEFORE UPDATE ON services      FO
 CREATE TRIGGER update_conversations_updated_at BEFORE UPDATE ON conversations FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_appointments_updated_at  BEFORE UPDATE ON appointments  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_webhook_logs_updated_at  BEFORE UPDATE ON webhook_logs  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- ─── Migration for existing databases ───────────────────────────────────────────
+-- If you have an existing database, run these ALTER TABLE statements to update:
+
+-- 1. Remove default from stylists.timezone (now required, no default)
+-- ALTER TABLE stylists ALTER COLUMN timezone DROP DEFAULT;
+
+-- 2. Replace service_id FK with service_name in appointments
+-- ALTER TABLE appointments DROP CONSTRAINT fk_appointments_service;
+-- ALTER TABLE appointments DROP COLUMN service_id;
+-- ALTER TABLE appointments ADD COLUMN service_name VARCHAR;
+
+-- 3. Update any existing NULL timezone values
+-- UPDATE stylists SET timezone = 'America/Chicago' WHERE timezone IS NULL;

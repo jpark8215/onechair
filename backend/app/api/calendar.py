@@ -2,9 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from datetime import datetime
 from app.core.database import get_db
-from app.services.google_calendar import google_calendar_service
+from app.services import google_calendar_service
 from app.models.stylist import Stylist
-from app.core.supabase_auth import get_current_stylist as get_current_active_stylist
+from app.core.supabase_auth import get_current_stylist
+from app.utils import check_google_calendar_connected, check_google_calendar_id_set
 from pydantic import BaseModel
 from typing import Optional
 
@@ -27,28 +28,19 @@ class AvailabilityCheck(BaseModel):
 @router.post("/calendar/events")
 async def create_calendar_event(
     event_data: CalendarEventCreate,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
     Create an event in the stylist's Google Calendar.
     """
-    if not current_stylist.google_refresh_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google Calendar not connected"
-        )
+    check_google_calendar_connected(current_stylist)
+    check_google_calendar_id_set(current_stylist)
     
     # Get valid access token (refreshes if needed)
     access_token = await google_calendar_service.get_valid_access_token(current_stylist, db)
     
     # Create event
-    if not current_stylist.google_calendar_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google Calendar ID not set. Please select a calendar first."
-        )
-    
     event = await google_calendar_service.create_calendar_event(
         access_token=access_token,
         calendar_id=current_stylist.google_calendar_id,
@@ -69,28 +61,19 @@ async def create_calendar_event(
 @router.post("/calendar/check-availability")
 async def check_availability(
     availability_data: AvailabilityCheck,
-    current_stylist: Stylist = Depends(get_current_active_stylist),
+    current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
     Check if a time slot is available in the stylist's Google Calendar.
     """
-    if not current_stylist.google_refresh_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google Calendar not connected"
-        )
+    check_google_calendar_connected(current_stylist)
+    check_google_calendar_id_set(current_stylist)
     
     # Get valid access token
     access_token = await google_calendar_service.get_valid_access_token(current_stylist, db)
     
     # Check availability
-    if not current_stylist.google_calendar_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google Calendar ID not set. Please select a calendar first."
-        )
-    
     is_available = await google_calendar_service.check_availability(
         access_token=access_token,
         calendar_id=current_stylist.google_calendar_id,
