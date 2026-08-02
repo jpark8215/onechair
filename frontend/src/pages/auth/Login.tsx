@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { supabase } from '../supabase'
+import { supabase } from '../../supabase'
 import { useNavigate } from 'react-router-dom'
-import { apiGet } from '../lib/api'
+import { apiGet } from '../../hooks/useApi'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -16,7 +16,7 @@ export default function Login() {
     setError('')
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { error } = await supabase.auth.signInWithPassword({
         email,
         password,
       })
@@ -42,7 +42,7 @@ export default function Login() {
     setError('')
 
     try {
-      const { data, error } = await supabase.auth.signUp({
+      const { error } = await supabase.auth.signUp({
         email,
         password,
       })

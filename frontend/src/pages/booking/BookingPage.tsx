@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams } from 'react-router-dom'
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+import { API_URL } from '../../hooks/useApi'
 
 type Message = {
   role: 'user' | 'assistant'
@@ -29,7 +28,9 @@ export default function BookingPage() {
 
   // Load stylist info
   useEffect(() => {
-    fetch(`${API_URL}/book/${slug}`)
+    fetch(`${API_URL}/book/${slug}`, {
+      headers: { 'Accept': 'application/json' }
+    })
       .then((r) => {
         if (!r.ok) throw new Error('Booking page not found')
         return r.json()

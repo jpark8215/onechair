@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { supabase } from '../supabase'
-import { apiPost, type ServiceItem } from '../lib/api'
+import { supabase } from '../../supabase'
+import { apiPost } from '../../hooks/useApi'
+import type { ServiceItem } from '../../types'
 
 export default function Onboarding() {
   const navigate = useNavigate()

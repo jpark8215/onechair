@@ -1,17 +1,9 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '../supabase'
+import { supabase } from '../../supabase'
 import { useNavigate } from 'react-router-dom'
-import {
-  apiGet,
-  apiPatch,
-  API_URL,
-  type Appointment,
-  type SetupStatus,
-  type ServiceItem,
-  type StylistProfile,
-} from '../lib/api'
-
-type Tab = 'appointments' | 'setup'
+import { apiGet, apiPatch } from '../../hooks/useApi'
+import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab } from '../../types'
+import SetupCard from '../../components/SetupCard'
 
 export default function Dashboard() {
   const [tab, setTab] = useState<Tab>('setup')
@@ -378,19 +370,6 @@ export default function Dashboard() {
             )}
           </div>
         )}
-      </div>
-    </div>
-  )
-}
-
-function SetupCard({ title, done, optional }: { title: string; done: boolean; optional?: boolean }) {
-  return (
-    <div className={`p-4 rounded-lg border ${done ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-white'}`}>
-      <div className="flex items-center justify-between">
-        <span className="font-medium text-gray-900 text-sm">{title}</span>
-        <span className={`text-xs ${done ? 'text-green-600' : optional ? 'text-gray-400' : 'text-amber-600'}`}>
-          {done ? '✓ Done' : optional ? 'Optional' : 'Required'}
-        </span>
       </div>
     </div>
   )

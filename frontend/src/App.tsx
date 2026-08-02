@@ -1,10 +1,10 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
-import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
-import Onboarding from './pages/Onboarding'
-import GoogleCallback from './pages/GoogleCallback'
-import StripeCallback from './pages/StripeCallback'
-import BookingPage from './pages/BookingPage'
+import Login from './pages/auth/Login'
+import Dashboard from './pages/dashboard/Dashboard'
+import Onboarding from './pages/auth/Onboarding'
+import GoogleCallback from './pages/auth/GoogleCallback'
+import StripeCallback from './pages/auth/StripeCallback'
+import BookingPage from './pages/booking/BookingPage'
 
 function App() {
   return (

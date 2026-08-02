@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { apiPost } from '../lib/api'
+import { apiPost } from '../../hooks/useApi'
 
 export default function StripeCallback() {
   const [searchParams] = useSearchParams()
