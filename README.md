@@ -77,13 +77,14 @@ onechair/
 │       ├── components/
 │       │   ├── SetupCard.tsx
 │       │   ├── BookingLinkCard.tsx
-│       │   └── SettingsForm.tsx
+│       │   ├── SettingsForm.tsx
+│       │   └── StripeOnboarding.tsx  ← embedded Stripe onboarding
 │       ├── pages/
 │       │   ├── BookingPage.tsx  ← public chat widget
 │       │   ├── Dashboard.tsx
 │       │   ├── Onboarding.tsx
 │       │   ├── Login.tsx
-│       │   └── ...callbacks
+│       │   └── GoogleCallback.tsx
 │       └── hooks/
 │           └── useApi.ts
 ├── supabase_schema.sql
@@ -175,6 +176,35 @@ Run `supabase_schema.sql` in your Supabase SQL Editor.
 - Select which calendar to use
 - Tokens stored automatically per-stylist
 
+### Stripe Connect Setup
+
+**One-time platform setup** (stylists connect via embedded onboarding, no per-stylist configuration needed):
+
+1. Go to [Stripe Dashboard](https://dashboard.stripe.com)
+2. Create a Stripe Connect platform (or use existing)
+3. Get your platform credentials:
+   - **Client ID**: From Stripe Connect settings
+   - **Platform Secret Key**: Your platform's secret key (starts with `sk_live_` or `sk_test_`)
+   - **Webhook Secret**: From webhook endpoints in Stripe dashboard
+4. Set up webhook endpoint:
+   - Create webhook endpoint for `checkout.session.completed` events
+   - Point to `https://yourdomain.com/api/webhooks/stripe`
+   - Copy the webhook signing secret
+5. Update your `.env` file:
+   ```bash
+   STRIPE_CLIENT_ID=ca_test_... (or ca_live_...)
+   STRIPE_PLATFORM_SECRET_KEY=sk_test_... (or sk_live_...)
+   STRIPE_WEBHOOK_SECRET=whsec_...
+   PLATFORM_FEE_PERCENT=0.10
+   ```
+
+**How stylists connect** (self-service):
+- Stylists click "Connect Stripe payments" in dashboard
+- Complete embedded onboarding flow within your app
+- No leaving your site required
+- Onboarding handles compliance automatically
+- 10% platform fee automatically deducted from deposits
+
 ### Demo flow
 
 1. Sign up at `/login`
@@ -199,7 +229,7 @@ INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
 |---|---|
 | Name, phone, city, business ZIP, services | ✓ (onboarding form) |
 | Bot name | Auto-generated, editable in dashboard |
-| Stripe Connect | Required to collect deposits |
+| Stripe Connect | Required to collect deposits (embedded onboarding) |
 | Google Calendar | Optional — enables availability checks |
 
 ## Development status
@@ -207,7 +237,7 @@ INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
 - [x] Web chat widget with polling
 - [x] Conversation state machine (service → datetime → name → phone → email → confirm → payment)
 - [x] Auto-generated slug + bot name
-- [x] Stripe deposit flow
+- [x] Stripe deposit flow with embedded onboarding
 - [x] Google Calendar availability + event creation
 - [x] Resend email notifications (placeholder templates)
 - [ ] 48-hour reminder emails (cron job)

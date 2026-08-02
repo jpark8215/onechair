@@ -6,6 +6,7 @@ import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab } from 
 import SetupCard from '../../components/SetupCard'
 import BookingLinkCard from '../../components/BookingLinkCard'
 import SettingsForm from '../../components/SettingsForm'
+import StripeOnboarding from '../../components/StripeOnboarding'
 
 export default function Dashboard() {
   const [tab, setTab] = useState<Tab>('setup')
@@ -15,6 +16,7 @@ export default function Dashboard() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [showStripeOnboarding, setShowStripeOnboarding] = useState(false)
   const navigate = useNavigate()
 
   // Settings form state
@@ -30,6 +32,10 @@ export default function Dashboard() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (params.get('connected') === 'stripe' || params.get('connected') === 'google') {
+      loadDashboard()
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+    if (params.get('stripe_onboarding') === 'complete') {
       loadDashboard()
       window.history.replaceState({}, '', window.location.pathname)
     }
@@ -76,8 +82,7 @@ export default function Dashboard() {
   }
 
   const handleConnectStripe = async () => {
-    const data = await apiGet<{ oauth_url: string }>('/api/auth/stripe/oauth-url')
-    window.location.href = data.oauth_url
+    setShowStripeOnboarding(true)
   }
 
   const handleConnectGoogle = async () => {
@@ -155,6 +160,16 @@ export default function Dashboard() {
         {tab === 'setup' && checks && profile && (
           <>
             <BookingLinkCard bookingUrl={bookingUrl} />
+
+            {showStripeOnboarding && !checks.stripe_connected && (
+              <StripeOnboarding 
+                onComplete={() => {
+                  setShowStripeOnboarding(false)
+                  loadDashboard()
+                }}
+                onRefresh={() => loadDashboard()}
+              />
+            )}
 
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <SetupCard title="Profile" done={checks.profile_complete} />

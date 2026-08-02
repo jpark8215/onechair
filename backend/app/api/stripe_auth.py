@@ -1,79 +1,119 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
 from app.models.stylist import Stylist
 from app.core.supabase_auth import get_current_stylist
-from app.utils import build_oauth_url, exchange_oauth_code
-from pydantic import BaseModel
-from typing import Optional
+import stripe
 
 router = APIRouter()
 
-
-@router.get("/auth/stripe/oauth-url")
-async def get_stripe_oauth_url():
-    """
-    Get the Stripe Connect OAuth URL for the stylist to initiate the OAuth flow.
-    """
-    oauth_url = build_oauth_url(
-        auth_endpoint="https://connect.stripe.com/oauth/authorize",
-        client_id=settings.STRIPE_CLIENT_ID,
-        redirect_uri=f"{settings.FRONTEND_URL}/auth/stripe/callback",
-        scope="read_write"
-    )
-    
-    return {"oauth_url": oauth_url}
+# Initialize Stripe with platform secret key
+stripe.api_key = settings.STRIPE_PLATFORM_SECRET_KEY
 
 
-class StripeOAuthCode(BaseModel):
-    code: str
-
-
-@router.post("/auth/stripe/callback")
-async def stripe_oauth_callback(
-    oauth_data: StripeOAuthCode,
+@router.get("/auth/stripe/account-link")
+async def create_stripe_account_link(
     current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):
     """
-    Handle Stripe Connect OAuth callback.
-    Exchanges authorization code for account ID and onboards the stylist.
+    Create a Stripe Account Link for embedded onboarding.
+    If the stylist doesn't have a Stripe account yet, create one first.
     """
-    # Exchange code for account ID
-    token_data = await exchange_oauth_code(
-        token_endpoint="https://connect.stripe.com/oauth/token",
-        code=oauth_data.code,
-        client_id=settings.STRIPE_CLIENT_ID,
-        client_secret=settings.STRIPE_PLATFORM_SECRET_KEY,
-        redirect_uri=f"{settings.FRONTEND_URL}/auth/stripe/callback"
-    )
-    
-    stripe_account_id = token_data.get("stripe_user_id")
-    
-    if not stripe_account_id:
+    # Create or retrieve Stripe Connect account
+    if not current_stylist.stripe_account_id:
+        try:
+            # Use a placeholder URL for development if APP_URL is localhost
+            business_url = settings.APP_URL
+            if "localhost" in business_url or "127.0.0.1" in business_url:
+                business_url = "https://onechair.app"  # Placeholder for development
+            
+            account = stripe.Account.create(
+                type="express",
+                country="US",
+                capabilities={
+                    "transfers": {"requested": True},
+                    "card_payments": {"requested": True},
+                },
+                business_type="individual",
+                business_profile={
+                    "url": business_url,
+                    "mcc": "7298", # Beauty and barber shops
+                },
+            )
+            current_stylist.stripe_account_id = account.id
+            db.commit()
+        except stripe.error.StripeError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to create Stripe account: {str(e)}"
+            )
+
+    try:
+        # Create account link for onboarding
+        account_link = stripe.AccountLink.create(
+            account=current_stylist.stripe_account_id,
+            refresh_url=f"{settings.FRONTEND_URL}/dashboard?stripe_onboarding=refresh",
+            return_url=f"{settings.FRONTEND_URL}/dashboard?stripe_onboarding=complete",
+            type="account_onboarding",
+        )
+        
+        return {
+            "account_link_url": account_link.url,
+            "stripe_account_id": current_stylist.stripe_account_id
+        }
+    except stripe.error.StripeError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to retrieve Stripe account ID"
+            detail=f"Failed to create account link: {str(e)}"
         )
-    
-    # Update stylist record
-    current_stylist.stripe_account_id = stripe_account_id
-    current_stylist.stripe_onboarded = True
-    current_stylist.stripe_onboarding_complete = True
-    
-    db.commit()
-    db.refresh(current_stylist)
-    
-    return {
-        "message": "Stripe Connect connected successfully",
-        "stripe_account_id": stripe_account_id
-    }
+
+
+@router.post("/auth/stripe/verify-onboarding")
+async def verify_stripe_onboarding(
+    current_stylist: Stylist = Depends(get_current_stylist),
+    db: Session = Depends(get_db)
+):
+    """
+    Verify if the stylist has completed Stripe onboarding.
+    """
+    if not current_stylist.stripe_account_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No Stripe account found"
+        )
+
+    try:
+        account = stripe.Account.retrieve(current_stylist.stripe_account_id)
+        
+        # Check if onboarding is complete
+        is_complete = (
+            account.details_submitted and 
+            account.charges_enabled and 
+            account.payouts_enabled
+        )
+        
+        if is_complete:
+            current_stylist.stripe_onboarded = True
+            current_stylist.stripe_onboarding_complete = True
+            db.commit()
+        
+        return {
+            "onboarding_complete": is_complete,
+            "details_submitted": account.details_submitted,
+            "charges_enabled": account.charges_enabled,
+            "payouts_enabled": account.payouts_enabled,
+        }
+    except stripe.error.StripeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to verify onboarding: {str(e)}"
+        )
 
 
 @router.delete("/auth/stripe/disconnect")
-async def stripe_oauth_disconnect(
+async def stripe_disconnect(
     current_stylist: Stylist = Depends(get_current_stylist),
     db: Session = Depends(get_db)
 ):

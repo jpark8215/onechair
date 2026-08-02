@@ -54,8 +54,14 @@ ngrok http 8000
 
 Use the ngrok URL for:
 - `APP_URL` in `.env`
-- Stripe webhook URL
+- Stripe webhook URL (e.g., `https://your-ngrok-url.ngrok-free.app/api/webhooks/stripe`)
 - Google OAuth redirect URI
+
+**Stripe Webhook Setup for Local Development:**
+1. Go to Stripe Dashboard → Webhooks → Add endpoint
+2. Endpoint URL: Your ngrok URL + `/api/webhooks/stripe`
+3. Select events: `checkout.session.completed`
+4. Copy the webhook signing secret to `STRIPE_WEBHOOK_SECRET` in `.env`
 
 ## Production Deployment
 
@@ -119,7 +125,14 @@ Update the following variables:
 - `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
 - `PLATFORM_FEE_PERCENT` - Platform fee percentage (default 0.10 for 10%)
 
-**Note:** Individual stylists configure their own Google Calendar and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
+**Note:** Individual stylists configure their own Google Calendar via OAuth flow and Stripe via embedded onboarding. The environment variables only contain platform-level credentials needed for these flows.
+
+**Stripe Webhook Setup:**
+After deployment, set up your Stripe webhook:
+1. Go to Stripe Dashboard → Webhooks → Add endpoint
+2. Endpoint URL: `https://yourdomain.com/api/webhooks/stripe`
+3. Select events: `checkout.session.completed`
+4. Copy the webhook signing secret to `STRIPE_WEBHOOK_SECRET` in `.env`
 
 ### 5. Build and start containers
 
@@ -269,7 +282,7 @@ Update the following variables:
 - `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
 - `PLATFORM_FEE_PERCENT` - Platform fee percentage (default 0.10 for 10%)
 
-**Note:** Individual stylists configure their own Google Calendar and Stripe credentials via the dashboard. The environment variables only contain platform-level OAuth credentials needed for OAuth flows.
+**Note:** Individual stylists configure their own Google Calendar via OAuth flow and Stripe via embedded onboarding. The environment variables only contain platform-level credentials needed for these flows.
 
 ### 7. Set up database schema
 
