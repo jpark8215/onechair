@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { supabase } from '../../supabase'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { apiGet } from '../../hooks/useApi'
 
 export default function Login() {
@@ -9,6 +9,19 @@ export default function Login() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const navigate = useNavigate()
+
+  const getErrorMessage = (error: any) => {
+    const message = error?.message || ''
+    
+    if (message.includes('Invalid login credentials')) {
+      return 'Invalid email or password'
+    }
+    if (message.includes('Email not confirmed')) {
+      return 'Please check your email to confirm your account'
+    }
+    
+    return 'Something went wrong. Please try again.'
+  }
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -35,30 +48,7 @@ export default function Login() {
         }
       }
     } catch (err: any) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setLoading(true)
-    setError('')
-
-    try {
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-      })
-
-      if (error) throw error
-
-      // After signup, user needs to be created in stylists table
-      // For now, redirect to onboarding
-      navigate('/onboarding')
-    } catch (err: any) {
-      setError(err.message)
+      setError(getErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -69,10 +59,10 @@ export default function Login() {
       <div className="max-w-md w-full space-y-8 p-8">
         <div>
           <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-            OneChair Stylist Portal
+            Sign in to your account
           </h2>
           <p className="mt-2 text-center text-sm text-gray-600">
-            Sign in to manage your appointments
+            Welcome back to OneChair
           </p>
         </div>
         
@@ -121,14 +111,12 @@ export default function Login() {
           </div>
 
           <div className="text-center">
-            <button
-              type="button"
-              onClick={handleSignUp}
-              disabled={loading}
-              className="text-indigo-600 hover:text-indigo-500 text-sm"
-            >
-              Don't have an account? Sign up
-            </button>
+            <span className="text-sm text-gray-600">
+              Don't have an account?{' '}
+              <Link to="/signup" className="text-indigo-600 hover:text-indigo-500 font-medium">
+                Sign up
+              </Link>
+            </span>
           </div>
         </form>
       </div>

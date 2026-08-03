@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import Login from './pages/auth/Login'
+import Signup from './pages/auth/Signup'
 import Dashboard from './pages/dashboard/Dashboard'
 import Onboarding from './pages/auth/Onboarding'
 import GoogleCallback from './pages/auth/GoogleCallback'
@@ -10,6 +11,7 @@ function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/signup" element={<Signup />} />
         <Route path="/onboarding" element={<Onboarding />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/auth/google/callback" element={<GoogleCallback />} />
