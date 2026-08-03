@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../supabase'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPatch } from '../../hooks/useApi'
+import { apiGet, apiPatch, apiPost } from '../../hooks/useApi'
 import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab } from '../../types'
 import SetupCard from '../../components/SetupCard'
 import BookingLinkCard from '../../components/BookingLinkCard'
@@ -52,6 +52,20 @@ export default function Dashboard() {
         const status = await apiGet<SetupStatus>('/api/stylists/me/setup-status')
         setSetupStatus(status)
         populateForm(status.profile)
+        
+        // Auto-verify Stripe status if they have an account ID but aren't marked as onboarded
+        if (status.profile.stripe_account_id && !status.checks.stripe_connected) {
+          try {
+            await apiPost('/api/auth/stripe/verify-onboarding', {})
+            // Reload status after verification
+            const updatedStatus = await apiGet<SetupStatus>('/api/stylists/me/setup-status')
+            setSetupStatus(updatedStatus)
+            populateForm(updatedStatus.profile)
+          } catch (verifyError) {
+            console.log('Stripe verification failed, user may need to complete onboarding')
+          }
+        }
+        
         if (status.checks.ready_for_bookings) setTab('appointments')
       } catch {
         navigate('/onboarding')
