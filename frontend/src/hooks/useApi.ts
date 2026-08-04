@@ -1,6 +1,6 @@
 import { supabase } from '../supabase'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 
 async function getAuthHeaders(): Promise<HeadersInit> {
   const { data: { session } } = await supabase.auth.getSession()
@@ -13,7 +13,8 @@ async function getAuthHeaders(): Promise<HeadersInit> {
 
 export async function apiGet<T>(path: string): Promise<T> {
   const headers = await getAuthHeaders()
-  const r = await fetch(`${API_URL}${path}`, { headers })
+  const url = path.startsWith('/api') ? path : `${API_URL}${path}`
+  const r = await fetch(url, { headers })
   if (!r.ok) {
     const err = await r.json().catch(() => ({ detail: r.statusText }))
     throw new Error(err.detail || 'Request failed')
@@ -23,7 +24,8 @@ export async function apiGet<T>(path: string): Promise<T> {
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   const headers = await getAuthHeaders()
-  const r = await fetch(`${API_URL}${path}`, {
+  const url = path.startsWith('/api') ? path : `${API_URL}${path}`
+  const r = await fetch(url, {
     method: 'POST',
     headers,
     body: body ? JSON.stringify(body) : undefined,
@@ -37,7 +39,8 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
 
 export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
   const headers = await getAuthHeaders()
-  const r = await fetch(`${API_URL}${path}`, {
+  const url = path.startsWith('/api') ? path : `${API_URL}${path}`
+  const r = await fetch(url, {
     method: 'PATCH',
     headers,
     body: JSON.stringify(body),
@@ -51,7 +54,8 @@ export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
 
 export async function apiPut<T>(path: string, body: unknown): Promise<T> {
   const headers = await getAuthHeaders()
-  const r = await fetch(`${API_URL}${path}`, {
+  const url = path.startsWith('/api') ? path : `${API_URL}${path}`
+  const r = await fetch(url, {
     method: 'PUT',
     headers,
     body: JSON.stringify(body),
@@ -65,7 +69,8 @@ export async function apiPut<T>(path: string, body: unknown): Promise<T> {
 
 export async function apiDelete<T>(path: string): Promise<T> {
   const headers = await getAuthHeaders()
-  const r = await fetch(`${API_URL}${path}`, { method: 'DELETE', headers })
+  const url = path.startsWith('/api') ? path : `${API_URL}${path}`
+  const r = await fetch(url, { method: 'DELETE', headers })
   if (!r.ok) {
     const err = await r.json().catch(() => ({ detail: r.statusText }))
     throw new Error(err.detail || 'Request failed')

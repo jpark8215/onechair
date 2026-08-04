@@ -1,7 +1,7 @@
 """
 Date/time parsing utilities for the booking system.
 """
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 import re
 
@@ -17,7 +17,7 @@ def parse_datetime(text: str) -> Optional[Tuple[datetime, datetime]]:
         Tuple of (start_time, end_time) or None if parsing fails
     """
     text = text.lower().strip()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     
     # Today
     if "today" in text:
@@ -99,7 +99,7 @@ def parse_datetime(text: str) -> Optional[Tuple[datetime, datetime]]:
                 hour = 0
             
             try:
-                start = datetime(now.year, month, day, hour, minute)
+                start = datetime(now.year, month, day, hour, minute, tzinfo=timezone.utc)
                 if start < now:
                     start = start.replace(year=now.year + 1)
                 end = start + timedelta(hours=1)

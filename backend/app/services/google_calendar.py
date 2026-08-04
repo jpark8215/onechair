@@ -105,12 +105,17 @@ class GoogleCalendarOAuthService:
             raise ValueError("Stylist has not connected Google Calendar")
         
         # Check if access token exists and is still valid (with 5 minute buffer)
-        from datetime import datetime, timedelta
-        now = datetime.utcnow()
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
         
         if stylist.google_access_token and stylist.google_token_expires_at:
+            # Ensure both are timezone-aware for comparison
+            expires_at = stylist.google_token_expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            
             # If token expires in more than 5 minutes, use it
-            if stylist.google_token_expires_at > now + timedelta(minutes=5):
+            if expires_at > now + timedelta(minutes=5):
                 return decrypt_token(stylist.google_access_token)
         
         # Need to refresh the token

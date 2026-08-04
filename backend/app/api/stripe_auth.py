@@ -4,9 +4,16 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.models.stylist import Stylist
 from app.core.supabase_auth import get_current_stylist
+from pydantic import BaseModel
+from typing import Optional
 import stripe
 
 router = APIRouter()
+
+
+class StripeOAuthCode(BaseModel):
+    code: str
+
 
 # Initialize Stripe with platform secret key
 stripe.api_key = settings.STRIPE_PLATFORM_SECRET_KEY
@@ -110,6 +117,20 @@ async def verify_stripe_onboarding(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Failed to verify onboarding: {str(e)}"
         )
+
+
+@router.post("/auth/stripe/callback")
+async def stripe_oauth_callback(
+    oauth_data: StripeOAuthCode,
+    db: Session = Depends(get_db)
+):
+    """
+    Handle Stripe OAuth callback (if using OAuth flow instead of account links).
+    For now, this is a placeholder since we use account links.
+    """
+    # This endpoint exists for compatibility but Stripe Connect uses account links
+    # rather than OAuth callback flow in this implementation
+    return {"message": "Stripe uses account links, not OAuth callback"}
 
 
 @router.delete("/auth/stripe/disconnect")

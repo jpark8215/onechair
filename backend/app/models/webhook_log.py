@@ -13,5 +13,5 @@ class WebhookLog(Base):
     webhook_id = Column(String, nullable=False, unique=True, index=True)
     processed = Column(String, nullable=False, default="pending")
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

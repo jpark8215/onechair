@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
+import httpx
 from app.core.database import get_db
 from app.core.config import settings
 from app.core.security import encrypt_token
@@ -26,10 +27,13 @@ async def get_google_oauth_url():
     """
     from app.core.config import settings
     
+    # Use frontend URL for redirect so the React component can handle the callback
+    redirect_uri = f"{settings.FRONTEND_URL}/auth/google/callback"
+    
     oauth_url = build_oauth_url(
         auth_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
         client_id=settings.GOOGLE_CLIENT_ID,
-        redirect_uri=settings.GOOGLE_REDIRECT_URI,
+        redirect_uri=redirect_uri,
         scope="https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly",
         additional_params={
             "access_type": "offline",
@@ -64,7 +68,8 @@ async def google_oauth_callback(
     encrypted_access = encrypt_token(tokens["access_token"])
     
     # Calculate token expiry
-    expires_at = datetime.utcnow() + timedelta(seconds=int(tokens.get("expires_in", 3600)))
+    from datetime import timezone
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=int(tokens.get("expires_in", 3600)))
     
     # Update stylist record
     current_stylist.google_refresh_token = encrypted_refresh
