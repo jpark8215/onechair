@@ -2,7 +2,7 @@ from sqlalchemy import Column, String, Boolean, DateTime, JSON, Float, Text, Int
 from sqlalchemy.dialects.postgresql import UUID
 from app.core.database import Base
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class Stylist(Base):

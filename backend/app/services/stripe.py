@@ -42,9 +42,16 @@ class StripeService:
             ValueError: If session creation fails
         """
         if not success_url:
-            success_url = f"{settings.FRONTEND_URL}/payment/success"
+            # Use booking page with conversation ID for better UX
+            conversation_id = metadata.get("conversation_id") if metadata else None
+            if conversation_id:
+                success_url = f"{settings.APP_URL}/book/success?conversation_id={conversation_id}"
+            else:
+                success_url = f"{settings.FRONTEND_URL}/payment/success"
         if not cancel_url:
             cancel_url = f"{settings.FRONTEND_URL}/payment/cancel"
+        
+        logger.info(f"Creating checkout session with success_url: {success_url}")
 
         try:
             session = stripe.checkout.Session.create(

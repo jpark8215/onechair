@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../supabase'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost } from '../../hooks/useApi'
-import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab } from '../../types'
+import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab, Conversation } from '../../types'
 import SetupCard from '../../components/SetupCard'
 import BookingLinkCard from '../../components/BookingLinkCard'
 import SettingsForm from '../../components/SettingsForm'
@@ -11,6 +11,7 @@ import StripeOnboarding from '../../components/StripeOnboarding'
 export default function Dashboard() {
   const [tab, setTab] = useState<Tab>('setup')
   const [appointments, setAppointments] = useState<Appointment[]>([])
+  const [conversations, setConversations] = useState<Conversation[]>([])
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -74,6 +75,9 @@ export default function Dashboard() {
 
       const apptData = await apiGet<{ appointments: Appointment[] }>('/api/appointments')
       setAppointments(apptData.appointments || [])
+
+      const convData = await apiGet<{ conversations: Conversation[] }>('/api/conversations')
+      setConversations(convData.conversations || [])
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard')
     } finally {
@@ -159,6 +163,10 @@ export default function Dashboard() {
                 className={`text-sm font-medium ${tab === 'appointments' ? 'text-indigo-600' : 'text-gray-500'}`}>
                 Appointments
               </button>
+              <button onClick={() => setTab('conversations')}
+                className={`text-sm font-medium ${tab === 'conversations' ? 'text-indigo-600' : 'text-gray-500'}`}>
+                Conversations
+              </button>
             </div>
           </div>
           <button onClick={handleLogout} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-md text-sm hover:bg-gray-200">
@@ -239,7 +247,7 @@ export default function Dashboard() {
                   <div key={appt.id} className="border border-gray-200 rounded p-4">
                     <div className="font-medium">{appt.client_name}</div>
                     <div className="text-sm text-gray-500">{new Date(appt.start_time).toLocaleString()}</div>
-                    <div className="text-sm text-gray-500">{appt.service_name || 'Service'}</div>
+                    <div className="text-sm text-gray-500">{appt.service_name || appt.service_description || 'Service'}</div>
                     <div className="mt-2">
                       <span className={`px-2 py-1 rounded text-xs ${
                         appt.status === 'confirmed' ? 'bg-green-100 text-green-800' :
@@ -248,6 +256,61 @@ export default function Dashboard() {
                       }`}>
                         {appt.status}
                       </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'conversations' && (
+          <div className="bg-white shadow rounded-lg p-6">
+            <h2 className="text-lg font-semibold mb-4">Conversations</h2>
+            {conversations.length === 0 ? (
+              <p className="text-gray-500">No conversations yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {conversations.map((conv) => (
+                  <div key={conv.id} className="border border-gray-200 rounded p-4 hover:bg-gray-50 transition-colors">
+                    <div className="flex justify-between items-start">
+                      <div className="flex-1">
+                        <div className="font-medium text-gray-900">
+                          {conv.client_name || 'Unknown Client'}
+                        </div>
+                        <div className="text-sm text-gray-500 mt-1">
+                          {conv.client_email && <span>{conv.client_email}</span>}
+                          {conv.client_email && conv.client_phone && <span> • </span>}
+                          {conv.client_phone && <span>{conv.client_phone}</span>}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-2">
+                        <span className={`px-2 py-1 rounded text-xs font-medium ${
+                          conv.state === 'BOOKED' ? 'bg-green-100 text-green-800' :
+                          conv.state === 'ENDED' ? 'bg-gray-100 text-gray-800' :
+                          conv.state === 'AWAITING_PAYMENT' ? 'bg-yellow-100 text-yellow-800' :
+                          conv.state === 'CONFIRMING' ? 'bg-blue-100 text-blue-800' :
+                          'bg-gray-100 text-gray-800'
+                        }`}>
+                          {conv.state.replace('_', ' ')}
+                        </span>
+                        {conv.last_message_at && (
+                          <span className="text-xs text-gray-400">
+                            {new Date(conv.last_message_at).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-3 border-t border-gray-100 flex justify-between items-center">
+                      <span className="text-xs text-gray-400">
+                        ID: {conv.id.slice(0, 8)}...
+                      </span>
+                      <button 
+                        onClick={() => window.open(`/dashboard/conversation/${conv.id}`, '_blank')}
+                        className="text-xs text-indigo-600 hover:text-indigo-800 font-medium"
+                      >
+                        View Details →
+                      </button>
                     </div>
                   </div>
                 ))}

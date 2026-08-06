@@ -2,7 +2,7 @@ from sqlalchemy import Column, String, DateTime, JSON, Text, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
 from app.core.database import Base
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class Conversation(Base):

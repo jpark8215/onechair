@@ -21,12 +21,21 @@ export default defineConfig({
         target: 'http://backend:8000',
         changeOrigin: true,
       },
+      '/webhook': {
+        target: 'http://backend:8000/api/webhooks/stripe',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/webhook/, '')
+      },
+      '/book': {
+        target: 'http://backend:8000',
+        changeOrigin: true,
+      },
     },
     // Add SPA fallback middleware
     middlewares: (config) => {
       config.middlewares.use(({ url }, res, next) => {
-        // Don't intercept API routes or webhooks
-        if (url?.startsWith('/api') || url?.startsWith('/webhooks')) {
+        // Don't intercept API routes, webhooks, or booking routes
+        if (url?.startsWith('/api') || url?.startsWith('/webhooks') || url?.startsWith('/webhook') || url?.startsWith('/book')) {
           next()
           return
         }

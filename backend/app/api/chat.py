@@ -4,12 +4,14 @@ Web chat conversation state machine.
 Collects: service → date/time → name → phone → email → confirm → payment.
 Called by the public /book/{slug}/chat endpoint.
 """
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation
 from app.models.stylist import Stylist
-from app.services import gemini_service, google_calendar_service, stripe_service, stripe_service
+from app.models.appointment import Appointment
+from app.models.service import Service
+from app.services import gemini_service, google_calendar_service, stripe_service, resend_service
 from app.utils import parse_datetime
 import logging
 import re
@@ -28,6 +30,7 @@ STATES = [
     "AWAITING_PAYMENT",
     "BOOKED",
     "ENDED",
+    "CANCELLED",
 ]
 
 
@@ -73,6 +76,10 @@ async def process_message(
         reply = "Please complete your deposit using the link above to confirm your spot."
     elif state == "BOOKED":
         reply = "You're all set! Check your email for confirmation details."
+    elif state == "ENDED":
+        reply = "This conversation has ended. Please start a new booking to continue."
+    elif state == "CANCELLED":
+        reply = "This booking has been cancelled. Please start a new booking if you'd like to reschedule."
     else:
         reply = await _ai_fallback(conversation, user_message, stylist)
 
@@ -83,6 +90,138 @@ async def process_message(
     db.commit()
 
     return reply, conversation.state
+
+
+# ── Helper functions ────────────────────────────────────────────────────────
+
+async def _create_appointment_from_conversation(
+    conversation: Conversation,
+    stylist: Stylist,
+    db: Session,
+    deposit_paid: bool = False,
+    stripe_session_id: str = None,
+    payment_intent: str = None,
+) -> Appointment:
+    """
+    Create an appointment from a completed conversation, handle calendar integration and email notifications.
+    """
+    collected = conversation.collected
+    
+    # Parse start/end times
+    start_time = None
+    end_time = None
+    if "start_time" in collected:
+        try:
+            start_time = datetime.fromisoformat(collected["start_time"])
+        except Exception:
+            pass
+    if "end_time" in collected:
+        try:
+            end_time = datetime.fromisoformat(collected["end_time"])
+        except Exception:
+            pass
+    
+    # Resolve or create service record
+    service_name = collected.get("service", "Service")
+    service = db.query(Service).filter(
+        Service.stylist_id == stylist.id, Service.name == service_name
+    ).first()
+    if not service:
+        service = Service(
+            stylist_id=stylist.id,
+            name=service_name,
+            description="Booked via chat",
+            duration_minutes=collected.get("service_duration_minutes", 60),
+            price_cents=collected.get("service_price_cents") or stylist.default_deposit_amount,
+        )
+        db.add(service)
+        db.commit()
+        db.refresh(service)
+    
+    # Calculate deposit amount
+    deposit_amount = stylist.default_deposit_amount if deposit_paid else 0
+    
+    # Create appointment
+    appointment = Appointment(
+        stylist_id=stylist.id,
+        conversation_id=conversation.id,
+        client_name=collected.get("client_name", "Unknown"),
+        client_phone=collected.get("client_phone", ""),
+        service_name=service_name,
+        service_description=service.description if service.description else f"{service_name} ({service.duration_minutes} min)",
+        start_time=start_time or datetime.now(timezone.utc),
+        end_time=end_time or (datetime.now(timezone.utc) + timedelta(hours=1)),
+        status="confirmed" if deposit_paid else "tentative",
+        deposit_amount=deposit_amount / 100 if deposit_amount else 0,
+        deposit_status="paid" if deposit_paid else "pending",
+        deposit_method="stripe" if deposit_paid else "manual",
+        stripe_payment_intent=payment_intent,
+        stripe_checkout_session=stripe_session_id,
+    )
+    db.add(appointment)
+    db.commit()
+    db.refresh(appointment)
+    
+    # Google Calendar event
+    if stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
+        try:
+            access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+            cal_event = await google_calendar_service.create_calendar_event(
+                access_token=access_token,
+                calendar_id=stylist.google_calendar_id,
+                summary=f"{service_name} — {collected.get('client_name', 'Client')}",
+                description=(
+                    f"Client: {collected.get('client_name', '')}\n"
+                    f"Phone: {collected.get('client_phone', '')}\n"
+                    f"Email: {collected.get('client_email', '')}"
+                ),
+                start_time=start_time,
+                end_time=end_time,
+                attendee_email=collected.get("client_email"),
+            )
+            appointment.google_event_id = cal_event.get("id")
+            db.commit()
+        except Exception as e:
+            logger.error(f"Calendar event failed: {e}")
+    
+    # Email notifications
+    client_email = collected.get("client_email", "")
+    start_str = start_time.strftime("%A, %b %d at %-I:%M %p") if start_time else collected.get("requested_datetime", "TBD")
+    
+    # Send confirmation email to client
+    if client_email:
+        try:
+            await resend_service.send_email(
+                to=client_email,
+                subject=f"Confirmed: {service_name} with {stylist.name}",
+                html=resend_service.booking_confirmation_html(
+                    client_name=collected.get("client_name", ""),
+                    service=service_name,
+                    stylist_name=stylist.name,
+                    start_time=start_str,
+                    deposit_amount=appointment.deposit_amount or 0,
+                ),
+            )
+        except Exception as e:
+            logger.error(f"Client email failed: {e}")
+    
+    # Send alert email to stylist
+    try:
+        await resend_service.send_email(
+            to=stylist.email,
+            subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
+            html=resend_service.new_booking_alert_html(
+                client_name=collected.get("client_name", ""),
+                client_email=client_email,
+                client_phone=collected.get("client_phone", ""),
+                service=service_name,
+                start_time=start_str,
+            ),
+        )
+    except Exception as e:
+        logger.error(f"Stylist email failed: {e}")
+    
+    return appointment
 
 
 # ── State handlers ─────────────────────────────────────────────────────────
@@ -217,12 +356,28 @@ async def _handle_confirm(
 ) -> str:
     if message.lower().strip() in ("yes", "y", "confirm", "confirmed", "yep", "sure"):
         if not stylist.stripe_account_id or not stylist.stripe_onboarded:
-            conversation.state = "BOOKED"
-            db.commit()
-            return (
-                "You're confirmed! The stylist will be in touch to arrange payment. "
-                "Check your email for details."
-            )
+            # Create appointment directly for non-Stripe stylists
+            try:
+                await _create_appointment_from_conversation(
+                    conversation=conversation,
+                    stylist=stylist,
+                    db=db,
+                    deposit_paid=False,
+                )
+                conversation.state = "BOOKED"
+                db.commit()
+                return (
+                    "You're confirmed! The stylist will be in touch to arrange payment. "
+                    "Check your email for details."
+                )
+            except Exception as e:
+                logger.error("Failed to create appointment: %s", e)
+                conversation.state = "BOOKED"
+                db.commit()
+                return (
+                    "You're confirmed! The stylist will be in touch to arrange payment. "
+                    "Check your email for details."
+                )
 
         from app.models.service import Service
 
@@ -257,9 +412,22 @@ async def _handle_confirm(
             )
         except Exception as e:
             logger.error("Stripe checkout failed: %s", e)
-            conversation.state = "BOOKED"
-            db.commit()
-            return "You're confirmed! Check your email for details."
+            # Fallback to direct appointment creation
+            try:
+                await _create_appointment_from_conversation(
+                    conversation=conversation,
+                    stylist=stylist,
+                    db=db,
+                    deposit_paid=False,
+                )
+                conversation.state = "BOOKED"
+                db.commit()
+                return "You're confirmed! Check your email for details."
+            except Exception as fallback_error:
+                logger.error("Fallback appointment creation failed: %s", fallback_error)
+                conversation.state = "BOOKED"
+                db.commit()
+                return "You're confirmed! Check your email for details."
 
     elif message.lower().strip() in ("no", "n", "change", "nope"):
         conversation.state = "COLLECTING_SERVICE"
@@ -278,10 +446,14 @@ async def _handle_confirm(
 async def _ai_fallback(
     conversation: Conversation, message: str, stylist: Stylist
 ) -> str:
-    instruction = gemini_service.get_booking_system_instruction(
-        {"name": stylist.name, "services": stylist.services}
-    )
-    messages = gemini_service.build_conversation_messages(
-        conversation.history, message, {"name": stylist.name, "services": stylist.services}
-    )
-    return await gemini_service.generate_response(messages, instruction)
+    try:
+        instruction = gemini_service.get_booking_system_instruction(
+            {"name": stylist.name, "services": stylist.services}
+        )
+        messages = gemini_service.build_conversation_messages(
+            conversation.history, message, {"name": stylist.name, "services": stylist.services}
+        )
+        return await gemini_service.generate_response(messages, instruction)
+    except Exception as e:
+        logger.error(f"AI fallback failed: {e}")
+        return "I'm having trouble understanding. Could you please rephrase that or start over with your service selection?"

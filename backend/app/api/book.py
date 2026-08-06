@@ -1,6 +1,7 @@
 """
 Public booking endpoints — no authentication required.
 
+GET  /book/success            → payment success page
 GET  /book/{slug}              → booking page HTML (browser) or stylist info JSON (API)
 POST /book/{slug}/chat         → send a message, get a reply
 GET  /book/{slug}/messages     → poll for full conversation history
@@ -36,6 +37,33 @@ class ChatResponse(BaseModel):
     conversation_id: str
     reply: str
     state: str
+
+
+@router.get("/book/success")
+async def payment_success(
+    request: Request,
+    conversation_id: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    """
+    Success page after Stripe payment completion.
+    Shows confirmation and redirects back to the booking conversation.
+    """
+    conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    stylist = db.query(Stylist).filter(Stylist.id == conversation.stylist_id).first()
+    if not stylist:
+        raise HTTPException(status_code=404, detail="Stylist not found")
+
+    return _templates.TemplateResponse("payment_success.html", {
+        "request": request,
+        "stylist_name": stylist.name,
+        "bot_name": stylist.bot_name or f"{stylist.name}'s Assistant",
+        "slug": stylist.slug,
+        "conversation_id": conversation_id,
+    })
 
 
 @router.get("/book/{slug}")

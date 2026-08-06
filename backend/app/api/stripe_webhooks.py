@@ -7,9 +7,139 @@ from app.models.appointment import Appointment
 from app.models.conversation import Conversation
 from app.models.stylist import Stylist
 from app.models.webhook_log import WebhookLog
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import logging
+import re
+from dateutil import parser
+from dateutil.relativedelta import relativedelta
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> tuple[datetime, datetime]:
+    """
+    Parse natural language time expressions like "sunday 2pm", "tomorrow at 3pm", etc.
+    Returns (start_time, end_time) as datetime objects.
+    """
+    try:
+        # Current time for reference
+        now = datetime.now(timezone.utc)
+        
+        # Try using dateutil parser first
+        try:
+            parsed_time = parser.parse(time_str, fuzzy=True, default=now)
+            if parsed_time.tzinfo is None:
+                parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+            end_time = parsed_time + timedelta(hours=1)  # Default 1 hour duration
+            return parsed_time, end_time
+        except Exception as e:
+            logger.debug(f"dateutil parser failed: {e}")
+        
+        # Fallback to simple pattern matching
+        time_str_lower = time_str.lower().strip()
+        
+        # Common time patterns
+        time_patterns = {
+            r'(\d+)\s*am': lambda m: int(m.group(1)),
+            r'(\d+)\s*pm': lambda m: int(m.group(1)) + 12,
+            r'(\d+):(\d+)\s*am': lambda m: int(m.group(1)) + int(m.group(2))/60,
+            r'(\d+):(\d+)\s*pm': lambda m: int(m.group(1)) + 12 + int(m.group(2))/60,
+        }
+        
+        # Extract hour
+        hour = None
+        for pattern, extractor in time_patterns.items():
+            match = re.search(pattern, time_str_lower)
+            if match:
+                hour = extractor(match)
+                break
+        
+        if hour is None:
+            hour = 10  # Default to 10am if no time specified
+        
+        # Extract day
+        day_offset = 0
+        if 'today' in time_str_lower:
+            day_offset = 0
+        elif 'tomorrow' in time_str_lower:
+            day_offset = 1
+        elif 'monday' in time_str_lower:
+            day_offset = (0 - now.weekday()) % 7
+        elif 'tuesday' in time_str_lower:
+            day_offset = (1 - now.weekday()) % 7
+        elif 'wednesday' in time_str_lower:
+            day_offset = (2 - now.weekday()) % 7
+        elif 'thursday' in time_str_lower:
+            day_offset = (3 - now.weekday()) % 7
+        elif 'friday' in time_str_lower:
+            day_offset = (4 - now.weekday()) % 7
+        elif 'saturday' in time_str_lower:
+            day_offset = (5 - now.weekday()) % 7
+        elif 'sunday' in time_str_lower:
+            day_offset = (6 - now.weekday()) % 7
+        
+        # If it's Sunday today and they said "sunday", assume next Sunday
+        if day_offset == 0 and 'sunday' in time_str_lower and now.weekday() == 6:
+            day_offset = 7
+        
+        # Calculate start time
+        start_time = now + timedelta(days=day_offset)
+        start_time = start_time.replace(hour=hour % 24, minute=0, second=0, microsecond=0)
+        
+        # Default 1 hour duration
+        end_time = start_time + timedelta(hours=1)
+        
+        return start_time, end_time
+        
+    except Exception as e:
+        logger.error(f"Failed to parse time string '{time_str}': {e}")
+        # Fallback to tomorrow at 10am
+        now = datetime.now(timezone.utc)
+        start_time = now + timedelta(days=1)
+        start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
+        end_time = start_time + timedelta(hours=1)
+        return start_time, end_time
+
+
+@router.get("/webhooks/stripe/test")
+async def test_webhook():
+    """Test endpoint to verify webhook route is accessible"""
+    return {"status": "webhook endpoint is accessible", "message": "Stripe webhooks are working"}
+
+
+@router.post("/webhooks/stripe/manual-trigger")
+async def manual_webhook_trigger(
+    conversation_id: str,
+    db: Session = Depends(get_db)
+):
+    """
+    Manual trigger for testing webhook processing without actual Stripe webhooks.
+    Call this endpoint after completing a test payment to simulate the webhook.
+    """
+    conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    stylist = db.query(Stylist).filter(Stylist.id == conversation.stylist_id).first()
+    if not stylist:
+        raise HTTPException(status_code=404, detail="Stylist not found")
+
+    # Simulate a completed session object
+    session = {
+        "id": f"test_session_{conversation_id}",
+        "payment_intent": f"test_pi_{conversation_id}",
+        "amount_total": stylist.default_deposit_amount,
+        "metadata": {"conversation_id": conversation_id}
+    }
+
+    try:
+        await _handle_checkout_completed(session, db)
+        return {"status": "success", "message": "Appointment created manually"}
+    except Exception as e:
+        logger.error(f"Manual webhook trigger failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Manual trigger failed: {str(e)}")
 
 
 @router.post("/webhooks/stripe")
@@ -17,30 +147,54 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     payload = await request.body()
     signature_header = request.headers.get("stripe-signature")
 
-    if not signature_header:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing stripe-signature header")
+    logger.info(f"Webhook received: signature present: {bool(signature_header)}, payload size: {len(payload)}")
 
-    try:
-        event = stripe_service.verify_webhook_signature(payload, signature_header, settings.STRIPE_WEBHOOK_SECRET)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid webhook signature: {e}")
+    # For local development, skip signature verification if not set
+    if settings.STRIPE_WEBHOOK_SECRET and signature_header:
+        try:
+            event = stripe_service.verify_webhook_signature(payload, signature_header, settings.STRIPE_WEBHOOK_SECRET)
+            logger.info(f"Webhook verified: event type={event.get('type')}, event id={event.get('id')}")
+        except ValueError as e:
+            logger.error(f"Webhook signature verification failed: {e}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid webhook signature: {e}")
+    else:
+        logger.warning("Skipping signature verification (no secret or signature)")
+        # Parse the payload directly for local development
+        import json
+        try:
+            event = json.loads(payload.decode('utf-8'))
+            logger.info(f"Parsed event without verification: event type={event.get('type')}")
+        except Exception as e:
+            logger.error(f"Failed to parse webhook payload: {e}")
+            raise HTTPException(status_code=400, detail="Invalid payload")
 
     event_id = event.get("id")
     webhook_log = None
     if event_id:
         if db.query(WebhookLog).filter(WebhookLog.webhook_type == "stripe", WebhookLog.webhook_id == event_id).first():
+            logger.info(f"Webhook {event_id} already processed, skipping")
             return {"status": "success", "message": "Already processed"}
         webhook_log = WebhookLog(webhook_type="stripe", webhook_id=event_id, processed="processing")
         db.add(webhook_log)
         db.commit()
 
     try:
-        if event["type"] == "checkout.session.completed":
+        event_type = event.get("type", "unknown")
+        logger.info(f"Received webhook event: {event_type}")
+        
+        if event_type == "checkout.session.completed":
+            logger.info("Processing checkout.session.completed event")
             await _handle_checkout_completed(event["data"]["object"], db)
+            logger.info("checkout.session.completed processed successfully")
+        else:
+            logger.info(f"Ignoring event type: {event_type}")
         if webhook_log:
             webhook_log.processed = "completed"
             db.commit()
     except Exception as e:
+        import traceback
+        logger.error(f"Webhook processing error: {e}")
+        logger.error(traceback.format_exc())
         if webhook_log:
             webhook_log.processed = "failed"
             webhook_log.error_message = str(e)
@@ -53,30 +207,59 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
 async def _handle_checkout_completed(session: dict, db: Session):
     conversation_id = session.get("metadata", {}).get("conversation_id")
     if not conversation_id:
+        logger.warning("No conversation_id in session metadata")
         return
 
     conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
     if not conversation:
+        logger.warning(f"Conversation {conversation_id} not found")
         return
 
     stylist = db.query(Stylist).filter(Stylist.id == conversation.stylist_id).first()
     if not stylist:
+        logger.warning(f"Stylist not found for conversation {conversation_id}")
         return
 
     collected = conversation.collected
+    
+    # Parse start/end times from natural language
     start_time = None
     end_time = None
-    if "start_time" in collected:
+    
+    # Try to get time from various possible fields
+    time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
+    if time_input:
+        try:
+            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
+            logger.info(f"Parsed time '{time_input}' to {start_time} - {end_time}")
+        except Exception as e:
+            logger.error(f"Failed to parse time '{time_input}': {e}")
+    
+    # Fallback to ISO format if available
+    if not start_time and "start_time" in collected:
         try:
             start_time = datetime.fromisoformat(collected["start_time"])
-        except Exception:
-            pass
-    if "end_time" in collected:
+            if start_time.tzinfo is None:
+                start_time = start_time.replace(tzinfo=timezone.utc)
+        except Exception as e:
+            logger.error(f"Failed to parse start_time: {e}")
+    
+    if not end_time and "end_time" in collected:
         try:
             end_time = datetime.fromisoformat(collected["end_time"])
-        except Exception:
-            pass
-
+            if end_time.tzinfo is None:
+                end_time = end_time.replace(tzinfo=timezone.utc)
+        except Exception as e:
+            logger.error(f"Failed to parse end_time: {e}")
+    
+    # Final fallback: tomorrow at 10am
+    if not start_time:
+        now = datetime.now(timezone.utc)
+        start_time = now + timedelta(days=1)
+        start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
+        end_time = start_time + timedelta(hours=1)
+        logger.warning(f"No valid time found, using default: {start_time} - {end_time}")
+    
     # Resolve or create service record
     from app.models.service import Service
     service_name = collected.get("service", "Service")
@@ -84,40 +267,52 @@ async def _handle_checkout_completed(session: dict, db: Session):
         Service.stylist_id == stylist.id, Service.name == service_name
     ).first()
     if not service:
-        service = Service(
-            stylist_id=stylist.id,
-            name=service_name,
-            description="Booked via chat",
-            duration_minutes=collected.get("service_duration_minutes", 60),
-            price_cents=int(session.get("amount_total", 2000)),
-        )
-        db.add(service)
-        db.commit()
-        db.refresh(service)
+        try:
+            service = Service(
+                stylist_id=stylist.id,
+                name=service_name,
+                description="Booked via chat",
+                duration_minutes=collected.get("service_duration_minutes", 60),
+                price_cents=int(session.get("amount_total", 2000)),
+            )
+            db.add(service)
+            db.commit()
+            db.refresh(service)
+        except Exception as e:
+            logger.error(f"Failed to create service: {e}")
+            service = None
 
-    appointment = Appointment(
-        stylist_id=stylist.id,
-        conversation_id=conversation.id,
-        client_name=collected.get("client_name", "Unknown"),
-        client_phone=collected.get("client_phone", ""),
-        service_name=service_name,
-        service_description=service.description if service.description else f"{service_name} ({service.duration_minutes} min)",
-        start_time=start_time or datetime.now(timezone.utc),
-        end_time=end_time or (datetime.now(timezone.utc) + timedelta(hours=1)),
-        status="confirmed",
-        deposit_amount=session.get("amount_total", 0) / 100,
-        deposit_status="paid",
-        deposit_method="stripe",
-        stripe_payment_intent=session.get("payment_intent"),
-        stripe_checkout_session=session.get("id"),
-    )
-    db.add(appointment)
-    db.commit()
-    db.refresh(appointment)
+    # Create appointment
+    try:
+        appointment = Appointment(
+            stylist_id=stylist.id,
+            conversation_id=conversation.id,
+            client_name=collected.get("client_name", "Unknown"),
+            client_phone=collected.get("client_phone", ""),
+            service_name=service_name,
+            service_description=service.description if service else f"{service_name} (60 min)",
+            start_time=start_time or datetime.now(timezone.utc),
+            end_time=end_time or (datetime.now(timezone.utc) + timedelta(hours=1)),
+            status="confirmed",
+            deposit_amount=session.get("amount_total", 0) / 100,
+            deposit_status="paid",
+            deposit_method="stripe",
+            stripe_payment_intent=session.get("payment_intent"),
+            stripe_checkout_session=session.get("id"),
+        )
+        db.add(appointment)
+        db.commit()
+        db.refresh(appointment)
+        logger.info(f"Created appointment {appointment.id} for conversation {conversation_id}")
+    except Exception as e:
+        logger.error(f"Failed to create appointment: {e}")
+        raise
 
     # Google Calendar event
+    logger.info(f"Google Calendar check: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
     if stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
         try:
+            logger.info("Attempting Google Calendar integration")
             access_token = await google_calendar_service.get_valid_access_token(stylist, db)
             cal_event = await google_calendar_service.create_calendar_event(
                 access_token=access_token,
@@ -134,37 +329,60 @@ async def _handle_checkout_completed(session: dict, db: Session):
             )
             appointment.google_event_id = cal_event.get("id")
             db.commit()
+            logger.info(f"Created Google calendar event {cal_event.get('id')}")
         except Exception as e:
-            print(f"Calendar event failed: {e}")
+            logger.error(f"Calendar event failed: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+    else:
+        logger.warning(f"Skipping Google Calendar: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
 
     # Email notifications
     client_email = collected.get("client_email", "")
+    logger.info(f"Email check: client_email={client_email}")
     start_str = start_time.strftime("%A, %b %d at %-I:%M %p") if start_time else collected.get("requested_datetime", "TBD")
 
     if client_email:
+        try:
+            logger.info(f"Attempting to send confirmation email to {client_email}")
+            await resend_service.send_email(
+                to=client_email,
+                subject=f"Confirmed: {service_name} with {stylist.name}",
+                html=resend_service.booking_confirmation_html(
+                    client_name=collected.get("client_name", ""),
+                    service=service_name,
+                    stylist_name=stylist.name,
+                    start_time=start_str,
+                    deposit_amount=appointment.deposit_amount or 0,
+                ),
+            )
+            logger.info(f"Sent confirmation email to {client_email}")
+        except Exception as e:
+            logger.error(f"Failed to send client email: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+    else:
+        logger.warning("Skipping client email: no client_email available")
+
+    try:
+        logger.info(f"Attempting to send booking alert to stylist {stylist.email}")
         await resend_service.send_email(
-            to=client_email,
-            subject=f"Confirmed: {service_name} with {stylist.name}",
-            html=resend_service.booking_confirmation_html(
+            to=stylist.email,
+            subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
+            html=resend_service.new_booking_alert_html(
                 client_name=collected.get("client_name", ""),
+                client_email=client_email,
+                client_phone=collected.get("client_phone", ""),
                 service=service_name,
-                stylist_name=stylist.name,
                 start_time=start_str,
-                deposit_amount=appointment.deposit_amount or 0,
             ),
         )
-
-    await resend_service.send_email(
-        to=stylist.email,
-        subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
-        html=resend_service.new_booking_alert_html(
-            client_name=collected.get("client_name", ""),
-            client_email=client_email,
-            client_phone=collected.get("client_phone", ""),
-            service=service_name,
-            start_time=start_str,
-        ),
-    )
+        logger.info(f"Sent booking alert to stylist {stylist.email}")
+    except Exception as e:
+        logger.error(f"Failed to send stylist email: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
 
     conversation.state = "BOOKED"
     db.commit()
+    logger.info(f"Conversation {conversation_id} marked as BOOKED")

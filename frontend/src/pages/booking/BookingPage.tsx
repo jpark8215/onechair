@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams } from 'react-router-dom'
-import { API_URL } from '../../hooks/useApi'
 
 type Message = {
   role: 'user' | 'assistant'
@@ -28,7 +27,7 @@ export default function BookingPage() {
 
   // Load stylist info
   useEffect(() => {
-    fetch(`${API_URL}/book/${slug}`, {
+    fetch(`/book/${slug}`, {
       headers: { 'Accept': 'application/json' }
     })
       .then((r) => {
@@ -50,19 +49,20 @@ export default function BookingPage() {
 
   // Poll for message history (handles cases where state changes server-side)
   useEffect(() => {
-    if (!conversationId || state === 'BOOKED' || state === 'ENDED') return
+    if (!conversationId || state === 'BOOKED' || state === 'ENDED' || state === 'CANCELLED') return
 
     pollRef.current = setInterval(async () => {
       try {
         const r = await fetch(
-          `${API_URL}/book/${slug}/messages?conversation_id=${conversationId}`
+          `/book/${slug}/messages?conversation_id=${conversationId}`
         )
         if (!r.ok) return
         const data = await r.json()
         setMessages(data.history as Message[])
         setState(data.state)
-      } catch {
+      } catch (err) {
         // silent — polling is best effort
+        console.debug('Polling error (non-critical):', err)
       }
     }, 3000)
 
@@ -74,17 +74,25 @@ export default function BookingPage() {
   const startConversation = async () => {
     setLoading(true)
     try {
-      const r = await fetch(`${API_URL}/book/${slug}/chat`, {
+      const r = await fetch(`/book/${slug}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: '__init__' }),
       })
+      
+      if (!r.ok) {
+        const errorData = await r.json().catch(() => ({ detail: 'Connection failed' }))
+        throw new Error(errorData.detail || 'Request failed')
+      }
+      
       const data = await r.json()
       setConversationId(data.conversation_id)
       setState(data.state)
       setMessages([{ role: 'assistant', content: data.reply }])
-    } catch {
-      setInitError('Could not connect. Please try refreshing.')
+    } catch (err) {
+      console.error('Start conversation error:', err)
+      const errorMessage = err instanceof Error ? err.message : 'Could not connect. Please try refreshing.'
+      setInitError(errorMessage)
     } finally {
       setLoading(false)
     }
@@ -99,18 +107,26 @@ export default function BookingPage() {
     setLoading(true)
 
     try {
-      const r = await fetch(`${API_URL}/book/${slug}/chat`, {
+      const r = await fetch(`/book/${slug}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversation_id: conversationId, message: text }),
       })
+      
+      if (!r.ok) {
+        const errorData = await r.json().catch(() => ({ detail: 'Network error' }))
+        throw new Error(errorData.detail || 'Request failed')
+      }
+      
       const data = await r.json()
       setState(data.state)
       setMessages((prev) => [...prev, { role: 'assistant', content: data.reply }])
-    } catch {
+    } catch (err) {
+      console.error('Chat error:', err)
+      const errorMessage = err instanceof Error ? err.message : 'Something went wrong. Please try again.'
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: 'Something went wrong. Please try again.' },
+        { role: 'assistant', content: errorMessage },
       ])
     } finally {
       setLoading(false)
@@ -132,7 +148,7 @@ export default function BookingPage() {
     )
   }
 
-  const isDone = state === 'BOOKED' || state === 'ENDED'
+  const isDone = state === 'BOOKED' || state === 'ENDED' || state === 'CANCELLED'
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col items-center py-6 px-4">

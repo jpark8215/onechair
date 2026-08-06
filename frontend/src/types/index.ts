@@ -49,6 +49,7 @@ export type Appointment = {
   client_name: string
   client_phone: string
   service_description: string
+  service_name?: string
   start_time: string
   end_time: string
   status: string
@@ -69,4 +70,14 @@ export type SetupStatus = {
   profile: StylistProfile
 }
 
-export type Tab = 'appointments' | 'setup'
+export type Tab = 'appointments' | 'setup' | 'conversations'
+
+export type Conversation = {
+  id: string
+  state: string
+  client_name: string | null
+  client_email: string | null
+  client_phone: string | null
+  last_message_at: string | null
+  created_at: string | null
+}
