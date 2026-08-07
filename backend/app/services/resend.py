@@ -65,6 +65,25 @@ class ResendService:
 <p>See you soon!</p>
 """
 
+    def tentative_booking_html(
+        self,
+        client_name: str,
+        service: str,
+        stylist_name: str,
+        start_time: str,
+    ) -> str:
+        return f"""
+<p>Hi {client_name},</p>
+<p>Your booking request has been received!</p>
+<ul>
+  <li><strong>Service:</strong> {service}</li>
+  <li><strong>Stylist:</strong> {stylist_name}</li>
+  <li><strong>Requested Date/Time:</strong> {start_time}</li>
+</ul>
+<p>The stylist will contact you to schedule the appointment and arrange the payment.</p>
+<p>We'll be in touch soon!</p>
+"""
+
     def new_booking_alert_html(
         self,
         client_name: str,

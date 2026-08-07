@@ -143,6 +143,7 @@ STATES = [
     "COLLECTING_EMAIL",
     "CONFIRMING",
     "AWAITING_PAYMENT",
+    "TENTATIVE",
     "BOOKED",
     "ENDED",
     "CANCELLED",
@@ -189,6 +190,8 @@ async def process_message(
         reply = await _handle_confirm(conversation, user_message, stylist, db)
     elif state == "AWAITING_PAYMENT":
         reply = "Please complete your deposit using the link above to confirm your spot."
+    elif state == "TENTATIVE":
+        reply = "Your booking request is being processed. The stylist will contact you to schedule the appointment and arrange the payment."
     elif state == "BOOKED":
         reply = "You're all set! Check your email for confirmation details."
     elif state == "ENDED":
@@ -342,17 +345,31 @@ async def _create_appointment_from_conversation(
     # Send confirmation email to client
     if client_email:
         try:
-            await resend_service.send_email(
-                to=client_email,
-                subject=f"Confirmed: {service_name} with {stylist.name}",
-                html=resend_service.booking_confirmation_html(
-                    client_name=collected.get("client_name", ""),
-                    service=service_name,
-                    stylist_name=stylist.name,
-                    start_time=start_str,
-                    deposit_amount=appointment.deposit_amount or 0,
-                ),
-            )
+            if deposit_paid:
+                # Confirmed appointment with deposit
+                await resend_service.send_email(
+                    to=client_email,
+                    subject=f"Confirmed: {service_name} with {stylist.name}",
+                    html=resend_service.booking_confirmation_html(
+                        client_name=collected.get("client_name", ""),
+                        service=service_name,
+                        stylist_name=stylist.name,
+                        start_time=start_str,
+                        deposit_amount=appointment.deposit_amount or 0,
+                    ),
+                )
+            else:
+                # Tentative appointment without deposit
+                await resend_service.send_email(
+                    to=client_email,
+                    subject=f"Booking Request: {service_name} with {stylist.name}",
+                    html=resend_service.tentative_booking_html(
+                        client_name=collected.get("client_name", ""),
+                        service=service_name,
+                        stylist_name=stylist.name,
+                        start_time=start_str,
+                    ),
+                )
         except Exception as e:
             logger.error(f"Client email failed: {e}")
     
@@ -515,18 +532,18 @@ async def _handle_confirm(
                     db=db,
                     deposit_paid=False,
                 )
-                conversation.state = "BOOKED"
+                conversation.state = "TENTATIVE"
                 db.commit()
                 return (
-                    "You're confirmed! The stylist will be in touch to arrange payment. "
+                    "Your booking request has been received! The stylist will contact you to schedule the appointment and arrange the payment. "
                     "Check your email for details."
                 )
             except Exception as e:
                 logger.error("Failed to create appointment: %s", e)
-                conversation.state = "BOOKED"
+                conversation.state = "TENTATIVE"
                 db.commit()
                 return (
-                    "You're confirmed! The stylist will be in touch to arrange payment. "
+                    "Your booking request has been received! The stylist will contact you to schedule the appointment and arrange the payment. "
                     "Check your email for details."
                 )
 
@@ -571,14 +588,14 @@ async def _handle_confirm(
                     db=db,
                     deposit_paid=False,
                 )
-                conversation.state = "BOOKED"
+                conversation.state = "TENTATIVE"
                 db.commit()
-                return "You're confirmed! Check your email for details."
+                return "Your booking request has been received! The stylist will contact you to schedule the appointment and arrange the payment. Check your email for details."
             except Exception as fallback_error:
                 logger.error("Fallback appointment creation failed: %s", fallback_error)
-                conversation.state = "BOOKED"
+                conversation.state = "TENTATIVE"
                 db.commit()
-                return "You're confirmed! Check your email for details."
+                return "Your booking request has been received! The stylist will contact you to schedule the appointment and arrange the payment. Check your email for details."
 
     elif message.lower().strip() in ("no", "n", "change", "nope"):
         conversation.state = "COLLECTING_SERVICE"

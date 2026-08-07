@@ -101,6 +101,7 @@ export default function ConversationDetails() {
             </div>
             <span className={`px-3 py-1 rounded-full text-sm font-medium ${
               conversation.state === 'BOOKED' ? 'bg-green-100 text-green-800' :
+              conversation.state === 'TENTATIVE' ? 'bg-yellow-100 text-yellow-800' :
               conversation.state === 'ENDED' ? 'bg-gray-100 text-gray-800' :
               conversation.state === 'AWAITING_PAYMENT' ? 'bg-yellow-100 text-yellow-800' :
               'bg-blue-100 text-blue-800'
