@@ -21,19 +21,26 @@ router = APIRouter()
 def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> tuple[datetime, datetime]:
     """
     Parse natural language time expressions like "sunday 2pm", "tomorrow at 3pm", etc.
-    Returns (start_time, end_time) as datetime objects.
+    Returns (start_time, end_time) as datetime objects in UTC.
+    Uses stylist's timezone for parsing if provided.
     """
     try:
-        # Current time for reference
-        now = datetime.now(timezone.utc)
+        import pytz
+        
+        # Use stylist's timezone if provided, otherwise UTC
+        tz = pytz.timezone(stylist_timezone) if stylist_timezone else timezone.utc
+        now = datetime.now(tz).replace(minute=0, second=0, microsecond=0)
         
         # Try using dateutil parser first
         try:
             parsed_time = parser.parse(time_str, fuzzy=True, default=now)
             if parsed_time.tzinfo is None:
-                parsed_time = parsed_time.replace(tzinfo=timezone.utc)
+                parsed_time = tz.localize(parsed_time)
             end_time = parsed_time + timedelta(hours=1)  # Default 1 hour duration
-            return parsed_time, end_time
+            # Convert to UTC for storage
+            start_time_utc = parsed_time.astimezone(timezone.utc)
+            end_time_utc = end_time.astimezone(timezone.utc)
+            return start_time_utc, end_time_utc
         except Exception as e:
             logger.debug(f"dateutil parser failed: {e}")
         
@@ -84,23 +91,33 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> 
         if day_offset == 0 and 'sunday' in time_str_lower and now.weekday() == 6:
             day_offset = 7
         
-        # Calculate start time
-        start_time = now + timedelta(days=day_offset)
-        start_time = start_time.replace(hour=hour % 24, minute=0, second=0, microsecond=0)
+        # Calculate start time in stylist's timezone
+        # First get today's date at midnight in stylist's timezone
+        today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        # Add day offset and hour
+        start_time = today_midnight + timedelta(days=day_offset, hours=hour)
         
         # Default 1 hour duration
         end_time = start_time + timedelta(hours=1)
         
-        return start_time, end_time
+        # Convert to UTC for storage
+        start_time_utc = start_time.astimezone(timezone.utc)
+        end_time_utc = end_time.astimezone(timezone.utc)
+        
+        return start_time_utc, end_time_utc
         
     except Exception as e:
         logger.error(f"Failed to parse time string '{time_str}': {e}")
-        # Fallback to tomorrow at 10am
-        now = datetime.now(timezone.utc)
+        # Fallback to tomorrow at 10am in stylist's timezone
+        import pytz
+        tz = pytz.timezone(stylist_timezone) if stylist_timezone else timezone.utc
+        now = datetime.now(tz)
         start_time = now + timedelta(days=1)
         start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
         end_time = start_time + timedelta(hours=1)
-        return start_time, end_time
+        start_time_utc = start_time.astimezone(timezone.utc)
+        end_time_utc = end_time.astimezone(timezone.utc)
+        return start_time_utc, end_time_utc
 
 
 @router.get("/webhooks/stripe/test")
@@ -221,6 +238,7 @@ async def _handle_checkout_completed(session: dict, db: Session):
         return
 
     collected = conversation.collected
+    logger.info(f"Conversation collected data: {collected}")
     
     # Parse start/end times from natural language
     start_time = None
@@ -231,7 +249,6 @@ async def _handle_checkout_completed(session: dict, db: Session):
     if time_input:
         try:
             start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
-            logger.info(f"Parsed time '{time_input}' to {start_time} - {end_time}")
         except Exception as e:
             logger.error(f"Failed to parse time '{time_input}': {e}")
     
@@ -252,12 +269,18 @@ async def _handle_checkout_completed(session: dict, db: Session):
         except Exception as e:
             logger.error(f"Failed to parse end_time: {e}")
     
-    # Final fallback: tomorrow at 10am
+    # Final fallback: tomorrow at 10am in stylist's timezone
     if not start_time:
-        now = datetime.now(timezone.utc)
-        start_time = now + timedelta(days=1)
-        start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
+        import pytz
+        tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
+        now = datetime.now(tz)
+        # Get tomorrow at midnight, then add 10 hours
+        tomorrow_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        start_time = tomorrow_midnight + timedelta(hours=10)
         end_time = start_time + timedelta(hours=1)
+        # Convert to UTC for storage
+        start_time = start_time.astimezone(timezone.utc)
+        end_time = end_time.astimezone(timezone.utc)
         logger.warning(f"No valid time found, using default: {start_time} - {end_time}")
     
     # Resolve or create service record
@@ -284,6 +307,12 @@ async def _handle_checkout_completed(session: dict, db: Session):
 
     # Create appointment
     try:
+        # Ensure we have valid times before creating appointment
+        if not start_time or not end_time:
+            logger.error(f"Missing times, using current time as fallback")
+            start_time = datetime.now(timezone.utc)
+            end_time = start_time + timedelta(hours=1)
+            
         appointment = Appointment(
             stylist_id=stylist.id,
             conversation_id=conversation.id,
@@ -291,8 +320,8 @@ async def _handle_checkout_completed(session: dict, db: Session):
             client_phone=collected.get("client_phone", ""),
             service_name=service_name,
             service_description=service.description if service else f"{service_name} (60 min)",
-            start_time=start_time or datetime.now(timezone.utc),
-            end_time=end_time or (datetime.now(timezone.utc) + timedelta(hours=1)),
+            start_time=start_time,
+            end_time=end_time,
             status="confirmed",
             deposit_amount=session.get("amount_total", 0) / 100,
             deposit_status="paid",
@@ -303,7 +332,7 @@ async def _handle_checkout_completed(session: dict, db: Session):
         db.add(appointment)
         db.commit()
         db.refresh(appointment)
-        logger.info(f"Created appointment {appointment.id} for conversation {conversation_id}")
+        logger.info(f"Created appointment {appointment.id} for conversation {conversation_id} with start_time={appointment.start_time}")
     except Exception as e:
         logger.error(f"Failed to create appointment: {e}")
         raise

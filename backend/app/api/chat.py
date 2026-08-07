@@ -15,8 +15,113 @@ from app.services import gemini_service, google_calendar_service, stripe_service
 from app.utils import parse_datetime
 import logging
 import re
+import pytz
+from dateutil import parser
 
 logger = logging.getLogger(__name__)
+
+
+def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> tuple[datetime, datetime]:
+    """
+    Parse natural language time expressions like "sunday 2pm", "tomorrow at 3pm", etc.
+    Returns (start_time, end_time) as datetime objects in UTC.
+    Uses stylist's timezone for parsing if provided.
+    """
+    try:
+        # Use stylist's timezone if provided, otherwise UTC
+        tz = pytz.timezone(stylist_timezone) if stylist_timezone else timezone.utc
+        now = datetime.now(tz).replace(minute=0, second=0, microsecond=0)
+        
+        # Try using dateutil parser first
+        try:
+            parsed_time = parser.parse(time_str, fuzzy=True, default=now)
+            if parsed_time.tzinfo is None:
+                parsed_time = tz.localize(parsed_time)
+            end_time = parsed_time + timedelta(hours=1)  # Default 1 hour duration
+            # Convert to UTC for storage
+            start_time_utc = parsed_time.astimezone(timezone.utc)
+            end_time_utc = end_time.astimezone(timezone.utc)
+            return start_time_utc, end_time_utc
+        except Exception as e:
+            logger.debug(f"dateutil parser failed: {e}")
+        
+        # Fallback to simple pattern matching
+        time_str_lower = time_str.lower().strip()
+        
+        # Common time patterns
+        time_patterns = {
+            r'(\d+)\s*am': lambda m: int(m.group(1)),
+            r'(\d+)\s*pm': lambda m: int(m.group(1)) + 12,
+            r'(\d+):(\d+)\s*am': lambda m: int(m.group(1)) + int(m.group(2))/60,
+            r'(\d+):(\d+)\s*pm': lambda m: int(m.group(1)) + 12 + int(m.group(2))/60,
+        }
+        
+        # Extract hour
+        hour = None
+        for pattern, extractor in time_patterns.items():
+            match = re.search(pattern, time_str_lower)
+            if match:
+                hour = extractor(match)
+                break
+        
+        if hour is None:
+            hour = 10  # Default to 10am if no time specified
+        
+        # Extract day
+        day_offset = 0
+        if 'today' in time_str_lower:
+            day_offset = 0
+        elif 'tomorrow' in time_str_lower:
+            day_offset = 1
+        elif 'monday' in time_str_lower:
+            day_offset = (0 - now.weekday()) % 7
+        elif 'tuesday' in time_str_lower:
+            day_offset = (1 - now.weekday()) % 7
+        elif 'wednesday' in time_str_lower:
+            day_offset = (2 - now.weekday()) % 7
+        elif 'thursday' in time_str_lower:
+            day_offset = (3 - now.weekday()) % 7
+        elif 'friday' in time_str_lower:
+            day_offset = (4 - now.weekday()) % 7
+        elif 'saturday' in time_str_lower:
+            day_offset = (5 - now.weekday()) % 7
+        elif 'sunday' in time_str_lower:
+            day_offset = (6 - now.weekday()) % 7
+        
+        # If it's Sunday today and they said "sunday", assume next Sunday
+        if day_offset == 0 and 'sunday' in time_str_lower and now.weekday() == 6:
+            day_offset = 7
+        
+        # Calculate start time in stylist's timezone
+        # First get today's date at midnight in stylist's timezone
+        today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        # Add day offset and hour
+        start_time = today_midnight + timedelta(days=day_offset, hours=hour)
+        
+        # Default 1 hour duration
+        end_time = start_time + timedelta(hours=1)
+        
+        # Convert to UTC for storage
+        start_time_utc = start_time.astimezone(timezone.utc)
+        end_time_utc = end_time.astimezone(timezone.utc)
+        
+        return start_time_utc, end_time_utc
+        
+    except Exception as e:
+        logger.error(f"Failed to parse time string '{time_str}': {e}")
+        # Fallback to tomorrow at 10am in stylist's timezone
+        tz = pytz.timezone(stylist_timezone) if stylist_timezone else timezone.utc
+        now = datetime.now(tz)
+        start_time = now + timedelta(days=1)
+        start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
+        end_time = start_time + timedelta(hours=1)
+        start_time_utc = start_time.astimezone(timezone.utc)
+        end_time_utc = end_time.astimezone(timezone.utc)
+        return start_time_utc, end_time_utc
+
+
+# Make datetime available at module level for fallback
+from datetime import datetime, timedelta, timezone
 
 # States in order
 STATES = [
@@ -107,19 +212,49 @@ async def _create_appointment_from_conversation(
     """
     collected = conversation.collected
     
-    # Parse start/end times
+    # Parse start/end times from natural language
     start_time = None
     end_time = None
-    if "start_time" in collected:
+    
+    # Try to get time from various possible fields
+    time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
+    if time_input:
+        try:
+            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
+            logger.info(f"Parsed time '{time_input}' (in {stylist.timezone} timezone) to {start_time} - {end_time}")
+        except Exception as e:
+            logger.error(f"Failed to parse time '{time_input}': {e}")
+    
+    # Fallback to ISO format if available
+    if not start_time and "start_time" in collected:
         try:
             start_time = datetime.fromisoformat(collected["start_time"])
-        except Exception:
-            pass
-    if "end_time" in collected:
+            if start_time.tzinfo is None:
+                start_time = start_time.replace(tzinfo=timezone.utc)
+        except Exception as e:
+            logger.error(f"Failed to parse start_time: {e}")
+    
+    if not end_time and "end_time" in collected:
         try:
             end_time = datetime.fromisoformat(collected["end_time"])
-        except Exception:
-            pass
+            if end_time.tzinfo is None:
+                end_time = end_time.replace(tzinfo=timezone.utc)
+        except Exception as e:
+            logger.error(f"Failed to parse end_time: {e}")
+    
+    # Final fallback: tomorrow at 10am in stylist's timezone
+    if not start_time:
+        import pytz
+        tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
+        now = datetime.now(tz)
+        # Get tomorrow at midnight, then add 10 hours
+        tomorrow_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        start_time = tomorrow_midnight + timedelta(hours=10)
+        end_time = start_time + timedelta(hours=1)
+        # Convert to UTC for storage
+        start_time = start_time.astimezone(timezone.utc)
+        end_time = end_time.astimezone(timezone.utc)
+        logger.warning(f"No valid time found, using default: {start_time} - {end_time}")
     
     # Resolve or create service record
     service_name = collected.get("service", "Service")
@@ -142,6 +277,12 @@ async def _create_appointment_from_conversation(
     deposit_amount = stylist.default_deposit_amount if deposit_paid else 0
     
     # Create appointment
+    logger.info(f"DEBUG CHAT: Creating appointment with start_time={start_time}, end_time={end_time}")
+    if not start_time or not end_time:
+        logger.error(f"DEBUG CHAT: Missing times, using fallback to now()")
+        start_time = datetime.now(timezone.utc)
+        end_time = start_time + timedelta(hours=1)
+        
     appointment = Appointment(
         stylist_id=stylist.id,
         conversation_id=conversation.id,
@@ -149,8 +290,8 @@ async def _create_appointment_from_conversation(
         client_phone=collected.get("client_phone", ""),
         service_name=service_name,
         service_description=service.description if service.description else f"{service_name} ({service.duration_minutes} min)",
-        start_time=start_time or datetime.now(timezone.utc),
-        end_time=end_time or (datetime.now(timezone.utc) + timedelta(hours=1)),
+        start_time=start_time,
+        end_time=end_time,
         status="confirmed" if deposit_paid else "tentative",
         deposit_amount=deposit_amount / 100 if deposit_amount else 0,
         deposit_status="paid" if deposit_paid else "pending",
