@@ -29,13 +29,19 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> 
         
         # Use stylist's timezone if provided, otherwise UTC
         tz = pytz.timezone(stylist_timezone) if stylist_timezone else timezone.utc
-        now = datetime.now(tz).replace(minute=0, second=0, microsecond=0)
+        now_actual = datetime.now(tz)
+        now = now_actual.replace(minute=0, second=0, microsecond=0)
         
         # Try using dateutil parser first
         try:
             parsed_time = parser.parse(time_str, fuzzy=True, default=now)
             if parsed_time.tzinfo is None:
                 parsed_time = tz.localize(parsed_time)
+            
+            # If the parsed time is today and has already passed, schedule for next week
+            if parsed_time.date() == now_actual.date() and parsed_time < now_actual:
+                parsed_time = parsed_time + timedelta(days=7)
+            
             end_time = parsed_time + timedelta(hours=1)  # Default 1 hour duration
             # Convert to UTC for storage
             start_time_utc = parsed_time.astimezone(timezone.utc)
@@ -96,6 +102,10 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> 
         today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         # Add day offset and hour
         start_time = today_midnight + timedelta(days=day_offset, hours=hour)
+        
+        # If the requested time is today and has already passed, schedule for next week
+        if day_offset == 0 and start_time < now_actual:
+            start_time = start_time + timedelta(days=7)
         
         # Default 1 hour duration
         end_time = start_time + timedelta(hours=1)
