@@ -13,6 +13,7 @@ router = APIRouter()
 
 class AppointmentUpdate(BaseModel):
     status: Optional[str] = None
+    conflict_reason: Optional[str] = None
 
 
 class AppointmentReschedule(BaseModel):
@@ -98,6 +99,8 @@ async def update_appointment(
     
     if update_data.status:
         appointment.status = update_data.status
+    if update_data.conflict_reason is not None:
+        appointment.conflict_reason = update_data.conflict_reason
 
     db.commit()
     db.refresh(appointment)

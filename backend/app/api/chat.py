@@ -145,6 +145,7 @@ STATES = [
     "AWAITING_PAYMENT",
     "TENTATIVE",
     "BOOKED",
+    "CONFLICT",
     "ENDED",
     "CANCELLED",
 ]
@@ -194,6 +195,8 @@ async def process_message(
         reply = "Your booking request is being processed. The stylist will contact you to schedule the appointment and arrange the payment."
     elif state == "BOOKED":
         reply = "You're all set! Check your email for confirmation details."
+    elif state == "CONFLICT":
+        reply = "There was a scheduling conflict with your booking. The stylist will contact you to reschedule. Your payment has been processed."
     elif state == "ENDED":
         reply = "This conversation has ended. Please start a new booking to continue."
     elif state == "CANCELLED":
@@ -306,6 +309,7 @@ async def _create_appointment_from_conversation(
         start_time=start_time,
         end_time=end_time,
         status="confirmed" if deposit_paid else "tentative",
+        conflict_reason=None,
         deposit_amount=deposit_amount / 100 if deposit_amount else 0,
         deposit_status="paid" if deposit_paid else "pending",
         deposit_method="stripe" if deposit_paid else "manual",
@@ -317,8 +321,10 @@ async def _create_appointment_from_conversation(
     db.refresh(appointment)
     
     # Google Calendar event
+    logger.info(f"Calendar check: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
     if stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
         try:
+            logger.info(f"Creating calendar event for {start_time} - {end_time}")
             access_token = await google_calendar_service.get_valid_access_token(stylist, db)
             cal_event = await google_calendar_service.create_calendar_event(
                 access_token=access_token,
@@ -335,8 +341,13 @@ async def _create_appointment_from_conversation(
             )
             appointment.google_event_id = cal_event.get("id")
             db.commit()
+            logger.info(f"Created Google calendar event {cal_event.get('id')}")
         except Exception as e:
             logger.error(f"Calendar event failed: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+    else:
+        logger.warning(f"Skipping calendar event: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
     
     # Email notifications
     client_email = collected.get("client_email", "")
@@ -457,7 +468,12 @@ async def _handle_datetime(
                     end_time=end_time,
                 )
                 if not available:
+                    # Clear time fields but keep other collected data
+                    collected.pop("requested_datetime", None)
+                    collected.pop("start_time", None)
+                    collected.pop("end_time", None)
                     conversation.collected = collected
+                    conversation.state = "COLLECTING_DATETIME"
                     db.commit()
                     return "That slot is already booked — do you have another time in mind?"
             except Exception:
@@ -467,6 +483,32 @@ async def _handle_datetime(
         collected["requested_datetime"] = message
 
     conversation.collected = collected
+    
+    # Skip ahead if other data is already collected
+    if collected.get("client_name") and collected.get("client_phone") and collected.get("client_email"):
+        conversation.state = "CONFIRMING"
+        db.commit()
+        service = collected.get("service", "your service")
+        dt_str = collected.get("requested_datetime", "your requested time")
+        name = collected.get("client_name", "")
+        email = collected.get("client_email", "")
+        return (
+            f"Almost done! Let me confirm:\n\n"
+            f"• Service: {service}\n"
+            f"• When: {dt_str}\n"
+            f"• Name: {name}\n"
+            f"• Email: {email}\n\n"
+            f"Reply **yes** to confirm or **no** to change something."
+        )
+    elif collected.get("client_name") and collected.get("client_phone"):
+        conversation.state = "COLLECTING_EMAIL"
+        db.commit()
+        return "And your email address? I'll send a confirmation there."
+    elif collected.get("client_name"):
+        conversation.state = "COLLECTING_PHONE"
+        db.commit()
+        return "What's a good phone number for you?"
+    
     conversation.state = "COLLECTING_NAME"
     db.commit()
     return "Got it! What's your name?"
@@ -552,6 +594,45 @@ async def _handle_confirm(
         collected = conversation.collected
         deposit = stylist.default_deposit_amount
         deposit_dollars = deposit / 100
+
+        # Check availability before creating payment session
+        is_available = True
+        conflict_message = None
+        
+        if stylist.google_refresh_token and stylist.google_calendar_id:
+            try:
+                # Parse the time from collected data
+                time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
+                if time_input:
+                    logger.info(f"Checking availability for time: {time_input}")
+                    start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
+                    access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+                    is_available = await google_calendar_service.check_availability(
+                        access_token=access_token,
+                        calendar_id=stylist.google_calendar_id,
+                        start_time=start_time,
+                        end_time=end_time,
+                    )
+                    logger.info(f"Availability check result: {is_available}")
+                    if not is_available:
+                        conflict_message = "Sorry, that time slot is no longer available. Please choose a different time."
+                        logger.warning(f"Availability check failed for {time_input}")
+            except Exception as e:
+                logger.error(f"Availability check failed: {e}")
+                # If check fails, proceed but warn user
+                conflict_message = "I couldn't verify availability. Please proceed, but the stylist will confirm the time."
+
+        if not is_available:
+            # Don't create payment session, ask user to choose different time
+            # Clear only time-related fields, keep other collected data
+            collected = dict(collected)
+            collected.pop("requested_datetime", None)
+            collected.pop("start_time", None)
+            collected.pop("end_time", None)
+            conversation.state = "COLLECTING_DATETIME"
+            conversation.collected = collected
+            db.commit()
+            return conflict_message or "Sorry, that time slot is no longer available. Please choose a different time."
 
         try:
             service_name = collected.get("service", "Appointment")

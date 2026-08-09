@@ -20,6 +20,7 @@ class Appointment(Base):
     start_time = Column(DateTime(timezone=True), nullable=False)
     end_time = Column(DateTime(timezone=True), nullable=False)
     status = Column(String, nullable=False, default="tentative")
+    conflict_reason = Column(String, nullable=True)
     deposit_amount = Column(Numeric(10, 2), nullable=True)
     deposit_status = Column(String, nullable=True)
     deposit_method = Column(String, nullable=True)

@@ -293,6 +293,32 @@ async def _handle_checkout_completed(session: dict, db: Session):
         end_time = end_time.astimezone(timezone.utc)
         logger.warning(f"No valid time found, using default: {start_time} - {end_time}")
     
+    # Check availability if calendar is connected
+    is_available = True
+    conflict_reason = None
+    if stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
+        try:
+            access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+            is_available = await google_calendar_service.check_availability(
+                access_token=access_token,
+                calendar_id=stylist.google_calendar_id,
+                start_time=start_time,
+                end_time=end_time,
+            )
+            if not is_available:
+                conflict_reason = "Time slot conflict with existing calendar event"
+                logger.warning(f"Time slot {start_time} - {end_time} is no longer available")
+        except Exception as e:
+            logger.error(f"Availability check failed: {e}")
+            # If check fails, proceed cautiously but flag for review
+            conflict_reason = "Availability check failed - manual review required"
+            is_available = False
+    else:
+        logger.info("Skipping availability check: calendar not connected or times missing")
+        # If no calendar connected, we can't check availability, so assume available
+        # but note this in case of issues
+        is_available = True
+    
     # Resolve or create service record
     from app.models.service import Service
     service_name = collected.get("service", "Service")
@@ -332,7 +358,8 @@ async def _handle_checkout_completed(session: dict, db: Session):
             service_description=service.description if service else f"{service_name} (60 min)",
             start_time=start_time,
             end_time=end_time,
-            status="confirmed",
+            status="confirmed" if is_available else "conflict",
+            conflict_reason=conflict_reason,
             deposit_amount=session.get("amount_total", 0) / 100,
             deposit_status="paid",
             deposit_method="stripe",
@@ -347,12 +374,13 @@ async def _handle_checkout_completed(session: dict, db: Session):
         logger.error(f"Failed to create appointment: {e}")
         raise
 
-    # Google Calendar event
-    logger.info(f"Google Calendar check: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
-    if stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
+    # Google Calendar event (only create if no conflict)
+    logger.info(f"Google Calendar check: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}, is_available={is_available}")
+    if is_available and stylist.google_refresh_token and stylist.google_calendar_id and start_time and end_time:
         try:
             logger.info("Attempting Google Calendar integration")
             access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+            logger.info(f"Got access token, creating calendar event for {start_time} - {end_time}")
             cal_event = await google_calendar_service.create_calendar_event(
                 access_token=access_token,
                 calendar_id=stylist.google_calendar_id,
@@ -374,28 +402,47 @@ async def _handle_checkout_completed(session: dict, db: Session):
             import traceback
             logger.error(traceback.format_exc())
     else:
-        logger.warning(f"Skipping Google Calendar: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
+        if not is_available:
+            logger.warning(f"Skipping Google Calendar event creation due to conflict")
+        else:
+            logger.warning(f"Skipping Google Calendar: has_token={bool(stylist.google_refresh_token)}, has_calendar_id={bool(stylist.google_calendar_id)}, has_start_time={bool(start_time)}, has_end_time={bool(end_time)}")
 
     # Email notifications
     client_email = collected.get("client_email", "")
-    logger.info(f"Email check: client_email={client_email}")
+    logger.info(f"Email check: client_email={client_email}, is_available={is_available}")
     start_str = start_time.strftime("%A, %b %d at %-I:%M %p") if start_time else collected.get("requested_datetime", "TBD")
 
     if client_email:
         try:
-            logger.info(f"Attempting to send confirmation email to {client_email}")
-            await resend_service.send_email(
-                to=client_email,
-                subject=f"Confirmed: {service_name} with {stylist.name}",
-                html=resend_service.booking_confirmation_html(
-                    client_name=collected.get("client_name", ""),
-                    service=service_name,
-                    stylist_name=stylist.name,
-                    start_time=start_str,
-                    deposit_amount=appointment.deposit_amount or 0,
-                ),
-            )
-            logger.info(f"Sent confirmation email to {client_email}")
+            if is_available:
+                logger.info(f"Attempting to send confirmation email to {client_email}")
+                await resend_service.send_email(
+                    to=client_email,
+                    subject=f"Confirmed: {service_name} with {stylist.name}",
+                    html=resend_service.booking_confirmation_html(
+                        client_name=collected.get("client_name", ""),
+                        service=service_name,
+                        stylist_name=stylist.name,
+                        start_time=start_str,
+                        deposit_amount=appointment.deposit_amount or 0,
+                    ),
+                )
+                logger.info(f"Sent confirmation email to {client_email}")
+            else:
+                # This should rarely happen now since we check before payment
+                logger.warning(f"Sending conflict email to {client_email} (should be rare)")
+                await resend_service.send_email(
+                    to=client_email,
+                    subject=f"Scheduling Conflict: {service_name} with {stylist.name}",
+                    html=resend_service.booking_conflict_html(
+                        client_name=collected.get("client_name", ""),
+                        service=service_name,
+                        stylist_name=stylist.name,
+                        start_time=start_str,
+                        conflict_reason=conflict_reason or "Time slot no longer available",
+                    ),
+                )
+                logger.info(f"Sent conflict email to {client_email}")
         except Exception as e:
             logger.error(f"Failed to send client email: {e}")
             import traceback
@@ -404,24 +451,47 @@ async def _handle_checkout_completed(session: dict, db: Session):
         logger.warning("Skipping client email: no client_email available")
 
     try:
-        logger.info(f"Attempting to send booking alert to stylist {stylist.email}")
-        await resend_service.send_email(
-            to=stylist.email,
-            subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
-            html=resend_service.new_booking_alert_html(
-                client_name=collected.get("client_name", ""),
-                client_email=client_email,
-                client_phone=collected.get("client_phone", ""),
-                service=service_name,
-                start_time=start_str,
-            ),
-        )
-        logger.info(f"Sent booking alert to stylist {stylist.email}")
+        if is_available:
+            logger.info(f"Attempting to send booking alert to stylist {stylist.email}")
+            await resend_service.send_email(
+                to=stylist.email,
+                subject=f"New booking: {service_name} — {collected.get('client_name', 'Client')}",
+                html=resend_service.new_booking_alert_html(
+                    client_name=collected.get("client_name", ""),
+                    client_email=client_email,
+                    client_phone=collected.get("client_phone", ""),
+                    service=service_name,
+                    start_time=start_str,
+                ),
+            )
+            logger.info(f"Sent booking alert to stylist {stylist.email}")
+        else:
+            # This should rarely happen now since we check before payment
+            logger.warning(f"Sending conflict alert to stylist {stylist.email} (should be rare)")
+            await resend_service.send_email(
+                to=stylist.email,
+                subject=f"CONFLICT: {service_name} — {collected.get('client_name', 'Client')}",
+                html=resend_service.stylist_conflict_alert_html(
+                    client_name=collected.get("client_name", ""),
+                    client_email=client_email,
+                    client_phone=collected.get("client_phone", ""),
+                    service=service_name,
+                    start_time=start_str,
+                    conflict_reason=conflict_reason or "Time slot no longer available",
+                ),
+            )
+            logger.info(f"Sent conflict alert to stylist {stylist.email}")
     except Exception as e:
         logger.error(f"Failed to send stylist email: {e}")
         import traceback
         logger.error(traceback.format_exc())
 
-    conversation.state = "BOOKED"
+    # Set conversation state based on availability
+    if is_available:
+        conversation.state = "BOOKED"
+        logger.info(f"Conversation {conversation_id} marked as BOOKED")
+    else:
+        conversation.state = "CONFLICT"
+        logger.warning(f"Conversation {conversation_id} marked as CONFLICT due to availability issue")
+    
     db.commit()
-    logger.info(f"Conversation {conversation_id} marked as BOOKED")

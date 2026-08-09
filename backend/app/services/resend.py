@@ -84,6 +84,51 @@ class ResendService:
 <p>We'll be in touch soon!</p>
 """
 
+    def booking_conflict_html(
+        self,
+        client_name: str,
+        service: str,
+        stylist_name: str,
+        start_time: str,
+        conflict_reason: str,
+    ) -> str:
+        return f"""
+<p>Hi {client_name},</p>
+<p>Unfortunately, there's a scheduling conflict with your booking request.</p>
+<ul>
+  <li><strong>Service:</strong> {service}</li>
+  <li><strong>Stylist:</strong> {stylist_name}</li>
+  <li><strong>Requested Date/Time:</strong> {start_time}</li>
+  <li><strong>Issue:</strong> {conflict_reason}</li>
+</ul>
+<p>Your payment has been processed, but the stylist will contact you shortly to reschedule or provide alternative options.</p>
+<p>We apologize for the inconvenience and appreciate your understanding.</p>
+"""
+
+    def stylist_conflict_alert_html(
+        self,
+        client_name: str,
+        client_email: str,
+        client_phone: str,
+        service: str,
+        start_time: str,
+        conflict_reason: str,
+    ) -> str:
+        return f"""
+<p><strong>⚠️ SCHEDULING CONFLICT DETECTED</strong></p>
+<p>A booking has a conflict and requires your attention:</p>
+<ul>
+  <li><strong>Client:</strong> {client_name}</li>
+  <li><strong>Email:</strong> {client_email}</li>
+  <li><strong>Phone:</strong> {client_phone}</li>
+  <li><strong>Service:</strong> {service}</li>
+  <li><strong>Requested Date/Time:</strong> {start_time}</li>
+  <li><strong>Conflict:</strong> {conflict_reason}</li>
+</ul>
+<p>The client has paid, but the appointment was NOT added to your calendar due to this conflict.</p>
+<p>Please contact the client to reschedule or resolve this conflict.</p>
+"""
+
     def new_booking_alert_html(
         self,
         client_name: str,

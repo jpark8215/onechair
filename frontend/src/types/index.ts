@@ -53,6 +53,7 @@ export type Appointment = {
   start_time: string
   end_time: string
   status: string
+  conflict_reason?: string
   deposit_amount: number
   deposit_status: string
   created_at: string

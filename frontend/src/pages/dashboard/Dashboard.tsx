@@ -251,11 +251,18 @@ export default function Dashboard() {
                     <div className="mt-2">
                       <span className={`px-2 py-1 rounded text-xs ${
                         appt.status === 'confirmed' ? 'bg-green-100 text-green-800' :
+                        appt.status === 'conflict' ? 'bg-red-100 text-red-800' :
                         appt.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                        appt.status === 'tentative' ? 'bg-yellow-100 text-yellow-800' :
                         'bg-gray-100 text-gray-800'
                       }`}>
                         {appt.status}
                       </span>
+                      {appt.conflict_reason && (
+                        <div className="mt-1 text-xs text-red-600">
+                          ⚠️ {appt.conflict_reason}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -287,6 +294,8 @@ export default function Dashboard() {
                       <div className="flex flex-col items-end gap-2">
                         <span className={`px-2 py-1 rounded text-xs font-medium ${
                           conv.state === 'BOOKED' ? 'bg-green-100 text-green-800' :
+                          conv.state === 'TENTATIVE' ? 'bg-yellow-100 text-yellow-800' :
+                          conv.state === 'CONFLICT' ? 'bg-red-100 text-red-800' :
                           conv.state === 'ENDED' ? 'bg-gray-100 text-gray-800' :
                           conv.state === 'AWAITING_PAYMENT' ? 'bg-yellow-100 text-yellow-800' :
                           conv.state === 'CONFIRMING' ? 'bg-blue-100 text-blue-800' :
