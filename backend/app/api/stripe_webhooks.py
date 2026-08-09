@@ -250,6 +250,9 @@ async def _handle_checkout_completed(session: dict, db: Session):
     collected = conversation.collected
     logger.info(f"Conversation collected data: {collected}")
     
+    # Get service duration
+    duration_minutes = collected.get("service_duration_minutes", 60)
+    
     # Parse start/end times from natural language
     start_time = None
     end_time = None
@@ -258,7 +261,7 @@ async def _handle_checkout_completed(session: dict, db: Session):
     time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
     if time_input:
         try:
-            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
+            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone, duration_minutes)
         except Exception as e:
             logger.error(f"Failed to parse time '{time_input}': {e}")
     
@@ -287,7 +290,7 @@ async def _handle_checkout_completed(session: dict, db: Session):
         # Get tomorrow at midnight, then add 10 hours
         tomorrow_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         start_time = tomorrow_midnight + timedelta(hours=10)
-        end_time = start_time + timedelta(hours=1)
+        end_time = start_time + timedelta(minutes=duration_minutes)
         # Convert to UTC for storage
         start_time = start_time.astimezone(timezone.utc)
         end_time = end_time.astimezone(timezone.utc)
@@ -347,7 +350,7 @@ async def _handle_checkout_completed(session: dict, db: Session):
         if not start_time or not end_time:
             logger.error(f"Missing times, using current time as fallback")
             start_time = datetime.now(timezone.utc)
-            end_time = start_time + timedelta(hours=1)
+            end_time = start_time + timedelta(minutes=duration_minutes)
             
         appointment = Appointment(
             stylist_id=stylist.id,
