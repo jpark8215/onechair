@@ -21,11 +21,12 @@ from dateutil import parser
 logger = logging.getLogger(__name__)
 
 
-def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> tuple[datetime, datetime]:
+def parse_natural_language_time(time_str: str, stylist_timezone: str = None, duration_minutes: int = 60) -> tuple[datetime, datetime]:
     """
     Parse natural language time expressions like "sunday 2pm", "tomorrow at 3pm", etc.
     Returns (start_time, end_time) as datetime objects in UTC.
     Uses stylist's timezone for parsing if provided.
+    Uses duration_minutes for the appointment duration (defaults to 60 minutes).
     """
     try:
         # Use stylist's timezone if provided, otherwise UTC
@@ -43,7 +44,7 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> 
             if parsed_time.date() == now_actual.date() and parsed_time < now_actual:
                 parsed_time = parsed_time + timedelta(days=7)
             
-            end_time = parsed_time + timedelta(hours=1)  # Default 1 hour duration
+            end_time = parsed_time + timedelta(minutes=duration_minutes)
             # Convert to UTC for storage
             start_time_utc = parsed_time.astimezone(timezone.utc)
             end_time_utc = end_time.astimezone(timezone.utc)
@@ -108,8 +109,8 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> 
         if day_offset == 0 and start_time < now_actual:
             start_time = start_time + timedelta(days=7)
         
-        # Default 1 hour duration
-        end_time = start_time + timedelta(hours=1)
+        # Use service duration instead of default 1 hour
+        end_time = start_time + timedelta(minutes=duration_minutes)
         
         # Convert to UTC for storage
         start_time_utc = start_time.astimezone(timezone.utc)
@@ -124,7 +125,7 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None) -> 
         now = datetime.now(tz)
         start_time = now + timedelta(days=1)
         start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
-        end_time = start_time + timedelta(hours=1)
+        end_time = start_time + timedelta(minutes=duration_minutes)
         start_time_utc = start_time.astimezone(timezone.utc)
         end_time_utc = end_time.astimezone(timezone.utc)
         return start_time_utc, end_time_utc
@@ -234,9 +235,10 @@ async def _create_appointment_from_conversation(
     
     # Try to get time from various possible fields
     time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
+    duration_minutes = collected.get("service_duration_minutes", 60)
     if time_input:
         try:
-            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
+            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone, duration_minutes)
             logger.info(f"Parsed time '{time_input}' (in {stylist.timezone} timezone) to {start_time} - {end_time}")
         except Exception as e:
             logger.error(f"Failed to parse time '{time_input}': {e}")
@@ -266,7 +268,7 @@ async def _create_appointment_from_conversation(
         # Get tomorrow at midnight, then add 10 hours
         tomorrow_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         start_time = tomorrow_midnight + timedelta(hours=10)
-        end_time = start_time + timedelta(hours=1)
+        end_time = start_time + timedelta(minutes=duration_minutes)
         # Convert to UTC for storage
         start_time = start_time.astimezone(timezone.utc)
         end_time = end_time.astimezone(timezone.utc)
@@ -403,6 +405,102 @@ async def _create_appointment_from_conversation(
     return appointment
 
 
+async def _find_alternative_times(
+    original_request: str, 
+    stylist: Stylist, 
+    db: Session, 
+    duration_minutes: int,
+    access_token: str
+) -> str:
+    """
+    Find alternative time slots when requested time is unavailable.
+    Checks same day alternative times and following week same time.
+    Returns a helpful message with suggestions.
+    """
+    try:
+        tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
+        now = datetime.now(tz)
+        
+        # Parse the original request to understand the preferred day and time
+        parsed_start, parsed_end = parse_natural_language_time(original_request, stylist.timezone, duration_minutes)
+        
+        suggestions = []
+        
+        # Try same day, different hours (2pm -> 3pm, 4pm, etc.)
+        original_hour = parsed_start.hour
+        for hour_offset in [1, 2, -1, -2]:  # Try later first, then earlier
+            try:
+                alt_hour = original_hour + hour_offset
+                if 9 <= alt_hour <= 18:  # Business hours
+                    alt_start = parsed_start.replace(hour=alt_hour, minute=0, second=0, microsecond=0)
+                    alt_end = alt_start + timedelta(minutes=duration_minutes)
+                    
+                    if alt_start > now:
+                        available = await google_calendar_service.check_availability(
+                            access_token=access_token,
+                            calendar_id=stylist.google_calendar_id,
+                            start_time=alt_start.astimezone(timezone.utc),
+                            end_time=alt_end.astimezone(timezone.utc),
+                        )
+                        if available:
+                            time_str = alt_start.strftime("%-I:%M %p")
+                            day_str = alt_start.strftime("%A, %b %d")
+                            suggestions.append(f"{day_str} at {time_str}")
+                            break  # Found one good alternative
+            except Exception:
+                continue
+        
+        # Try same time next week
+        if not suggestions:
+            try:
+                next_week_start = parsed_start + timedelta(days=7)
+                next_week_end = parsed_end + timedelta(days=7)
+                
+                available = await google_calendar_service.check_availability(
+                    access_token=access_token,
+                    calendar_id=stylist.google_calendar_id,
+                    start_time=next_week_start.astimezone(timezone.utc),
+                    end_time=next_week_end.astimezone(timezone.utc),
+                )
+                if available:
+                    time_str = next_week_start.strftime("%-I:%M %p")
+                    day_str = next_week_start.strftime("%A, %b %d")
+                    suggestions.append(f"{day_str} at {time_str}")
+            except Exception:
+                pass
+        
+        # Try different day same week
+        if not suggestions:
+            for day_offset in range(1, 7):  # Try next 6 days
+                try:
+                    alt_start = parsed_start + timedelta(days=day_offset)
+                    alt_start = alt_start.replace(hour=original_hour, minute=0, second=0, microsecond=0)
+                    alt_end = alt_start + timedelta(minutes=duration_minutes)
+                    
+                    available = await google_calendar_service.check_availability(
+                        access_token=access_token,
+                        calendar_id=stylist.google_calendar_id,
+                        start_time=alt_start.astimezone(timezone.utc),
+                        end_time=alt_end.astimezone(timezone.utc),
+                    )
+                    if available:
+                        time_str = alt_start.strftime("%-I:%M %p")
+                        day_str = alt_start.strftime("%A, %b %d")
+                        suggestions.append(f"{day_str} at {time_str}")
+                        break
+                except Exception:
+                    continue
+        
+        if suggestions:
+            return f"Here are some available alternatives: {', '.join(suggestions)}. Or choose another time."
+        else:
+            return ""
+            
+    except Exception as e:
+        logger.error(f"Error finding alternative times: {e}")
+        return ""
+
+
 # ── State handlers ─────────────────────────────────────────────────────────
 
 
@@ -414,10 +512,15 @@ async def _handle_init(
     bot = stylist.bot_name or f"{stylist.name}'s Assistant"
     services = stylist.services or []
     if services:
-        names = ", ".join(s.get("name", "") for s in services[:6])
+        # Number services and show duration
+        service_list = "\n".join([
+            f"{i+1}. {s.get('name', '')} ({s.get('duration_minutes', 60)} min)"
+            for i, s in enumerate(services[:6])
+        ])
         return (
             f"Hi! I'm {bot}. What service can I book for you today?\n\n"
-            f"We offer: {names}"
+            f"We offer:\n{service_list}\n\n"
+            f"Reply with the service name or number."
         )
     return f"Hi! I'm {bot}. What service can I book for you today?"
 
@@ -425,20 +528,41 @@ async def _handle_init(
 async def _handle_service(
     conversation: Conversation, message: str, stylist: Stylist, db: Session
 ) -> str:
-    # Try to match against known services (case-insensitive)
+    # Try to match against known services (case-insensitive or by number)
     services = stylist.services or []
     matched = None
-    msg_lower = message.lower()
-    for s in services:
-        if s.get("name", "").lower() in msg_lower or msg_lower in s.get("name", "").lower():
-            matched = s
-            break
+    msg_lower = message.lower().strip()
+    
+    # First try to match by number
+    try:
+        service_num = int(msg_lower)
+        if 1 <= service_num <= len(services):
+            matched = services[service_num - 1]
+    except ValueError:
+        # Not a number, try by name
+        for s in services:
+            if s.get("name", "").lower() in msg_lower or msg_lower in s.get("name", "").lower():
+                matched = s
+                break
+
+    if not matched:
+        # User didn't select a valid service, ask them to choose from available options
+        if services:
+            service_list = "\n".join([
+                f"{i+1}. {s.get('name', '')} ({s.get('duration_minutes', 60)} min)"
+                for i, s in enumerate(services[:6])
+            ])
+            return (
+                f"Please choose from our available services:\n{service_list}\n\n"
+                f"Reply with the service name or number."
+            )
+        else:
+            return "No services are currently available. Please contact the stylist directly."
 
     collected = dict(conversation.collected)
-    collected["service"] = matched["name"] if matched else message.strip()
-    if matched:
-        collected["service_duration_minutes"] = matched.get("duration_minutes", 60)
-        collected["service_price_cents"] = matched.get("price_cents")
+    collected["service"] = matched["name"]
+    collected["service_duration_minutes"] = matched.get("duration_minutes", 60)
+    collected["service_price_cents"] = matched.get("price_cents")
     conversation.collected = collected
     conversation.state = "COLLECTING_DATETIME"
     db.commit()
@@ -448,8 +572,11 @@ async def _handle_service(
 async def _handle_datetime(
     conversation: Conversation, message: str, stylist: Stylist, db: Session
 ) -> str:
-    parsed = parse_datetime(message)
     collected = dict(conversation.collected)
+    duration_minutes = collected.get("service_duration_minutes", 60)
+    
+    # Parse time with service duration
+    parsed = parse_natural_language_time(message, stylist.timezone, duration_minutes)
 
     if parsed:
         start_time, end_time = parsed
@@ -468,6 +595,19 @@ async def _handle_datetime(
                     end_time=end_time,
                 )
                 if not available:
+                    # Format the requested time for display
+                    try:
+                        import pytz
+                        tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
+                        requested_time_str = start_time.astimezone(tz).strftime("%A, %b %d at %-I:%M %p")
+                    except Exception:
+                        requested_time_str = message
+                    
+                    # Try to find alternative times
+                    alternatives = await _find_alternative_times(
+                        message, stylist, db, duration_minutes, access_token
+                    )
+                    
                     # Clear time fields but keep other collected data
                     collected.pop("requested_datetime", None)
                     collected.pop("start_time", None)
@@ -475,7 +615,11 @@ async def _handle_datetime(
                     conversation.collected = collected
                     conversation.state = "COLLECTING_DATETIME"
                     db.commit()
-                    return "That slot is already booked — do you have another time in mind?"
+                    
+                    if alternatives:
+                        return f"Sorry, {requested_time_str} is already booked. {alternatives}"
+                    else:
+                        return f"Sorry, {requested_time_str} is already booked — do you have another time in mind?"
             except Exception:
                 pass  # proceed if calendar check fails
 
@@ -498,7 +642,7 @@ async def _handle_datetime(
             f"• When: {dt_str}\n"
             f"• Name: {name}\n"
             f"• Email: {email}\n\n"
-            f"Reply **yes** to confirm or **no** to change something."
+            f"Reply **yes** (or y/confirm) to confirm, or **no** (or n/change) to modify."
         )
     elif collected.get("client_name") and collected.get("client_phone"):
         conversation.state = "COLLECTING_EMAIL"
@@ -557,7 +701,7 @@ def _handle_email(conversation: Conversation, message: str, db: Session) -> str:
         f"• When: {dt_str}\n"
         f"• Name: {name}\n"
         f"• Email: {email}\n\n"
-        f"Reply **yes** to confirm or **no** to change something."
+        f"Reply **yes** (or y/confirm) to confirm, or **no** (or n/change) to modify."
     )
 
 
@@ -603,9 +747,10 @@ async def _handle_confirm(
             try:
                 # Parse the time from collected data
                 time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
+                duration_minutes = collected.get("service_duration_minutes", 60)
                 if time_input:
                     logger.info(f"Checking availability for time: {time_input}")
-                    start_time, end_time = parse_natural_language_time(time_input, stylist.timezone)
+                    start_time, end_time = parse_natural_language_time(time_input, stylist.timezone, duration_minutes)
                     access_token = await google_calendar_service.get_valid_access_token(stylist, db)
                     is_available = await google_calendar_service.check_availability(
                         access_token=access_token,
@@ -615,7 +760,22 @@ async def _handle_confirm(
                     )
                     logger.info(f"Availability check result: {is_available}")
                     if not is_available:
-                        conflict_message = "Sorry, that time slot is no longer available. Please choose a different time."
+                        # Format the requested time for display
+                        try:
+                            import pytz
+                            tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
+                            requested_time_str = start_time.astimezone(tz).strftime("%A, %b %d at %-I:%M %p")
+                        except Exception:
+                            requested_time_str = time_input
+                        
+                        # Try to find alternative times
+                        alternatives = await _find_alternative_times(
+                            time_input, stylist, db, duration_minutes, access_token
+                        )
+                        if alternatives:
+                            conflict_message = f"Sorry, {requested_time_str} is no longer available. {alternatives}"
+                        else:
+                            conflict_message = f"Sorry, {requested_time_str} is no longer available. Please choose a different time."
                         logger.warning(f"Availability check failed for {time_input}")
             except Exception as e:
                 logger.error(f"Availability check failed: {e}")
@@ -632,7 +792,7 @@ async def _handle_confirm(
             conversation.state = "COLLECTING_DATETIME"
             conversation.collected = collected
             db.commit()
-            return conflict_message or "Sorry, that time slot is no longer available. Please choose a different time."
+            return conflict_message
 
         try:
             service_name = collected.get("service", "Appointment")
@@ -656,7 +816,7 @@ async def _handle_confirm(
 
             return (
                 f"Great! One last step — a ${deposit_dollars:.2f} deposit to secure your spot:\n\n"
-                f"{session.url}\n\n"
+                f"Click here to complete your payment: {session.url}\n\n"
                 f"You'll get a confirmation email once payment is complete."
             )
         except Exception as e:
@@ -683,13 +843,20 @@ async def _handle_confirm(
         conversation.collected = {}
         db.commit()
         services = stylist.services or []
-        names = ", ".join(s.get("name", "") for s in services[:6]) if services else ""
-        return (
-            "No problem — let's start over. What service are you looking for?"
-            + (f" We offer: {names}" if names else "")
-        )
+        if services:
+            service_list = "\n".join([
+                f"{i+1}. {s.get('name', '')} ({s.get('duration_minutes', 60)} min)"
+                for i, s in enumerate(services[:6])
+            ])
+            return (
+                "No problem — let's start over. What service are you looking for?\n\n"
+                f"We offer:\n{service_list}\n\n"
+                f"Reply with the service name or number."
+            )
+        else:
+            return "No problem — let's start over. What service are you looking for?"
     else:
-        return "Please reply **yes** to confirm or **no** to change something."
+        return "Please reply **yes** (or y/confirm) to confirm, or **no** (or n/change) to modify."
 
 
 async def _ai_fallback(
