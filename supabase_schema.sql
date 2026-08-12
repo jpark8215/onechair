@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     start_time TIMESTAMPTZ NOT NULL,
     end_time TIMESTAMPTZ NOT NULL,
     status VARCHAR NOT NULL DEFAULT 'tentative',
+    conflict_reason VARCHAR,
     deposit_amount NUMERIC(10, 2) CHECK (deposit_amount >= 0),
     deposit_status VARCHAR,
     deposit_method VARCHAR,
@@ -102,6 +103,19 @@ CREATE TABLE IF NOT EXISTS appointments (
 
 CREATE INDEX IF NOT EXISTS ix_appointments_stylist_id ON appointments(stylist_id);
 CREATE INDEX IF NOT EXISTS ix_appointments_conversation_id ON appointments(conversation_id);
+
+-- ─── Booking Tokens ─────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS booking_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    appointment_id UUID NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT fk_booking_tokens_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS ix_booking_tokens_token_hash ON booking_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS ix_booking_tokens_appointment_id ON booking_tokens(appointment_id);
 
 -- ─── Webhook logs ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS webhook_logs (
@@ -122,6 +136,7 @@ ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE appointments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE services ENABLE ROW LEVEL SECURITY;
+ALTER TABLE booking_tokens ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Stylists can view own profile"   ON stylists FOR SELECT USING (auth.uid()::text = id::text);
 CREATE POLICY "Stylists can update own profile" ON stylists FOR UPDATE USING (auth.uid()::text = id::text);
@@ -140,6 +155,9 @@ CREATE POLICY "Stylists can update own appointments" ON appointments FOR UPDATE 
 
 CREATE POLICY "Service role can manage webhook logs" ON webhook_logs FOR ALL USING (auth.role() = 'service_role');
 
+-- Booking tokens are managed by the service role (backend system)
+CREATE POLICY "Service role can manage booking tokens" ON booking_tokens FOR ALL USING (auth.role() = 'service_role');
+
 -- ─── updated_at trigger ───────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER AS $$
@@ -151,6 +169,7 @@ CREATE TRIGGER update_services_updated_at      BEFORE UPDATE ON services      FO
 CREATE TRIGGER update_conversations_updated_at BEFORE UPDATE ON conversations FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_appointments_updated_at  BEFORE UPDATE ON appointments  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_webhook_logs_updated_at  BEFORE UPDATE ON webhook_logs  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+CREATE TRIGGER update_booking_tokens_updated_at BEFORE UPDATE ON booking_tokens FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- ─── Migration for existing databases ───────────────────────────────────────────
 -- If you have an existing database, run these ALTER TABLE statements to update:
@@ -165,3 +184,25 @@ CREATE TRIGGER update_webhook_logs_updated_at  BEFORE UPDATE ON webhook_logs  FO
 
 -- 3. Update any existing NULL timezone values
 -- UPDATE stylists SET timezone = 'America/Chicago' WHERE timezone IS NULL;
+
+-- 4. Add conflict_reason column to appointments (for magic link feature)
+-- ALTER TABLE appointments ADD COLUMN conflict_reason VARCHAR;
+
+-- 5. Create booking_tokens table (for magic link feature)
+-- CREATE TABLE IF NOT EXISTS booking_tokens (
+--     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+--     token_hash VARCHAR(64) NOT NULL UNIQUE,
+--     appointment_id UUID NOT NULL,
+--     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+--     expires_at TIMESTAMPTZ NOT NULL,
+--     CONSTRAINT fk_booking_tokens_appointment FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE
+-- );
+-- CREATE INDEX IF NOT EXISTS ix_booking_tokens_token_hash ON booking_tokens(token_hash);
+-- CREATE INDEX IF NOT EXISTS ix_booking_tokens_appointment_id ON booking_tokens(appointment_id);
+
+-- 6. Enable RLS and create policy for booking_tokens
+-- ALTER TABLE booking_tokens ENABLE ROW LEVEL SECURITY;
+-- CREATE POLICY "Service role can manage booking tokens" ON booking_tokens FOR ALL USING (auth.role() = 'service_role');
+
+-- 7. Add trigger for booking_tokens updated_at
+-- CREATE TRIGGER update_booking_tokens_updated_at BEFORE UPDATE ON booking_tokens FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();

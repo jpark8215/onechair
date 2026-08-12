@@ -16,6 +16,7 @@ from app.api.stylists import router as stylists_router
 from app.api.frontend import router as frontend_router
 from app.api.auth import router as auth_router
 from app.api.book import router as book_router
+from app.api.booking_confirm import router as booking_confirm_router
 
 validate_settings()
 
@@ -52,6 +53,7 @@ app.include_router(appointments_router, prefix="/api", tags=["appointments"])
 app.include_router(stylists_router, prefix="/api", tags=["stylists"])
 app.include_router(auth_router, prefix="/api", tags=["auth"])
 app.include_router(book_router, tags=["book"])  # public, no /api prefix
+app.include_router(booking_confirm_router, tags=["booking_confirm"])  # public, no /api prefix
 app.include_router(frontend_router, tags=["frontend"])
 
 

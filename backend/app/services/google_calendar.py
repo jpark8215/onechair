@@ -221,6 +221,8 @@ class GoogleCalendarOAuthService:
             ValueError: If availability check fails
         """
         try:
+            logger.info(f"Checking Google Calendar availability for {calendar_id} from {start_time} to {end_time}")
+            
             async with httpx.AsyncClient() as client:
                 response = await client.get(
                     f"{self.calendar_api_base}/calendars/{calendar_id}/events",
@@ -237,13 +239,17 @@ class GoogleCalendarOAuthService:
                 response.raise_for_status()
                 data = response.json()
 
+                events = data.get("items", [])
+                event_count = len(events)
+                logger.info(f"Google Calendar check found {event_count} events in the requested time range")
+                
                 # If no events found, slot is available
-                return len(data.get("items", [])) == 0
+                return event_count == 0
         except httpx.HTTPStatusError as e:
-            logger.error(f"Google Calendar availability check failed: {e}")
+            logger.error(f"Google Calendar availability check failed with HTTP status {e.response.status_code}: {e}")
             raise ValueError(f"Failed to check calendar availability: {e.response.status_code}")
         except Exception as e:
-            logger.error(f"Unexpected error checking availability: {e}")
+            logger.error(f"Unexpected error checking availability: {e}", exc_info=True)
             raise ValueError("An unexpected error occurred while checking calendar availability")
 
     async def list_calendars(self, access_token: str) -> list[Dict[str, Any]]:

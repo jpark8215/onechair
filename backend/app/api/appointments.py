@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from app.core.database import get_db
 from app.models.appointment import Appointment
@@ -9,6 +9,64 @@ from app.core.supabase_auth import get_current_stylist
 from pydantic import BaseModel
 
 router = APIRouter()
+
+
+def check_appointment_overlap(
+    stylist_id: str, 
+    start_time: datetime, 
+    end_time: datetime, 
+    db: Session,
+    exclude_appointment_id: str = None
+) -> bool:
+    """
+    Check if there's an existing appointment that overlaps with the given time range.
+    
+    Args:
+        stylist_id: The stylist's ID
+        start_time: Start of the time range to check
+        end_time: End of the time range to check
+        db: Database session
+        exclude_appointment_id: Optional appointment ID to exclude from check (for rescheduling)
+    
+    Returns:
+        True if there's an overlap, False otherwise
+    """
+    query = db.query(Appointment).filter(
+        Appointment.stylist_id == stylist_id,
+        Appointment.status.in_(["confirmed", "tentative", "rescheduled"])
+    )
+    
+    # Exclude specific appointment if provided (for rescheduling)
+    if exclude_appointment_id:
+        query = query.filter(Appointment.id != exclude_appointment_id)
+    
+    # Check for overlapping appointments
+    # Two appointments overlap if: (StartA < EndB) and (EndA > StartB)
+    overlapping = query.filter(
+        Appointment.start_time < end_time,
+        Appointment.end_time > start_time
+    ).first()
+    
+    return overlapping is not None
+
+
+def check_48_hour_policy(appointment: Appointment) -> tuple[bool, Optional[str]]:
+    """
+    Check if the appointment can be modified based on the 48-hour policy.
+    
+    Returns:
+        Tuple of (can_modify, error_message)
+    """
+    now = datetime.now(timezone.utc)
+    time_until_appointment = appointment.start_time - now
+    
+    if time_until_appointment < timedelta(hours=48):
+        hours_remaining = time_until_appointment.total_seconds() / 3600
+        if hours_remaining < 0:
+            return False, "This appointment has already passed."
+        return False, f"Appointments can only be modified up to 48 hours before the scheduled time. Your appointment is in {hours_remaining:.1f} hours."
+    
+    return True, None
 
 
 class AppointmentUpdate(BaseModel):
@@ -129,6 +187,27 @@ async def reschedule_appointment(
             detail="Appointment not found"
         )
     
+    # Check 48-hour policy
+    can_modify, policy_message = check_48_hour_policy(appointment)
+    if not can_modify:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=policy_message
+        )
+    
+    # Check for overlap with existing appointments (excluding current appointment)
+    if check_appointment_overlap(
+        current_stylist.id, 
+        reschedule_data.new_start_time, 
+        reschedule_data.new_end_time, 
+        db,
+        exclude_appointment_id=appointment_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The requested time slot conflicts with an existing appointment"
+        )
+    
     # Update times
     appointment.start_time = reschedule_data.new_start_time
     appointment.end_time = reschedule_data.new_end_time
@@ -158,6 +237,14 @@ async def cancel_appointment(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Appointment not found"
+        )
+    
+    # Check 48-hour policy
+    can_modify, policy_message = check_48_hour_policy(appointment)
+    if not can_modify:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=policy_message
         )
     
     appointment.status = "cancelled"

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../supabase'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPatch, apiPost } from '../../hooks/useApi'
+import { apiGet, apiPatch, apiPost, getAuthHeaders } from '../../hooks/useApi'
 import type { Appointment, SetupStatus, ServiceItem, StylistProfile, Tab, Conversation } from '../../types'
 import SetupCard from '../../components/SetupCard'
 import BookingLinkCard from '../../components/BookingLinkCard'
@@ -18,6 +18,12 @@ export default function Dashboard() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [showStripeOnboarding, setShowStripeOnboarding] = useState(false)
+  const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null)
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false)
+  const [showCancelModal, setShowCancelModal] = useState(false)
+  const [newDateTime, setNewDateTime] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [actionLoading, setActionLoading] = useState(false)
   const navigate = useNavigate()
 
   // Settings form state
@@ -97,6 +103,111 @@ export default function Dashboard() {
   const handleLogout = async () => {
     await supabase.auth.signOut()
     navigate('/login')
+  }
+
+  const handleRescheduleAppointment = async (appt: Appointment) => {
+    setSelectedAppointment(appt)
+    setShowRescheduleModal(true)
+    setActionError('')
+    setNewDateTime('')
+  }
+
+  const handleCancelAppointment = async (appt: Appointment) => {
+    setSelectedAppointment(appt)
+    setShowCancelModal(true)
+    setActionError('')
+  }
+
+  const confirmReschedule = async () => {
+    if (!selectedAppointment || !newDateTime) return
+
+    setActionLoading(true)
+    setActionError('')
+
+    try {
+      const newDate = new Date(newDateTime)
+      const oldDate = new Date(selectedAppointment.start_time)
+      const duration = oldDate.getTime() - oldDate.getTime()
+      const newEndDate = new Date(newDate.getTime() + duration)
+
+      await apiPost(`/api/appointments/${selectedAppointment.id}/reschedule`, {
+        new_start_time: newDate.toISOString(),
+        new_end_time: newEndDate.toISOString()
+      })
+
+      setShowRescheduleModal(false)
+      setSelectedAppointment(null)
+      setNewDateTime('')
+      setSuccess('Appointment rescheduled successfully')
+      setTimeout(() => setSuccess(''), 3000)
+      
+      // Reload appointments
+      const apptData = await apiGet<{ appointments: Appointment[] }>('/api/appointments')
+      setAppointments(apptData.appointments || [])
+    } catch (err: any) {
+      setActionError(err.response?.data?.detail || err.message || 'Failed to reschedule appointment')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const confirmCancel = async () => {
+    if (!selectedAppointment) return
+
+    setActionLoading(true)
+    setActionError('')
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) throw new Error('Not authenticated')
+      
+      const response = await fetch(`/api/appointments/${selectedAppointment.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        }
+      })
+      
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({ detail: response.statusText }))
+        throw new Error(err.detail || 'Failed to cancel appointment')
+      }
+
+      setShowCancelModal(false)
+      setSelectedAppointment(null)
+      setSuccess('Appointment cancelled successfully')
+      setTimeout(() => setSuccess(''), 3000)
+      
+      // Reload appointments
+      const apptData = await apiGet<{ appointments: Appointment[] }>('/api/appointments')
+      setAppointments(apptData.appointments || [])
+    } catch (err: any) {
+      setActionError(err.response?.data?.detail || err.message || 'Failed to cancel appointment')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const canModifyAppointment = (appt: Appointment) => {
+    const now = new Date()
+    const appointmentTime = new Date(appt.start_time)
+    const hoursUntil = (appointmentTime.getTime() - now.getTime()) / (1000 * 60 * 60)
+    return hoursUntil >= 48
+  }
+
+  const getPolicyMessage = (appt: Appointment) => {
+    const now = new Date()
+    const appointmentTime = new Date(appt.start_time)
+    const hoursUntil = (appointmentTime.getTime() - now.getTime()) / (1000 * 60 * 60)
+    
+    if (hoursUntil < 0) {
+      return "This appointment has already passed."
+    }
+    if (hoursUntil < 48) {
+      return `Appointments can only be modified up to 48 hours before the scheduled time. Your appointment is in ${hoursUntil.toFixed(1)} hours.`
+    }
+    return null
   }
 
   const handleConnectStripe = async () => {
@@ -243,29 +354,70 @@ export default function Dashboard() {
               <p className="text-gray-500">No appointments yet.</p>
             ) : (
               <div className="space-y-3">
-                {appointments.map((appt) => (
-                  <div key={appt.id} className="border border-gray-200 rounded p-4">
-                    <div className="font-medium">{appt.client_name}</div>
-                    <div className="text-sm text-gray-500">{new Date(appt.start_time).toLocaleString()}</div>
-                    <div className="text-sm text-gray-500">{appt.service_name || appt.service_description || 'Service'}</div>
-                    <div className="mt-2">
-                      <span className={`px-2 py-1 rounded text-xs ${
-                        appt.status === 'confirmed' ? 'bg-green-100 text-green-800' :
-                        appt.status === 'conflict' ? 'bg-red-100 text-red-800' :
-                        appt.status === 'cancelled' ? 'bg-red-100 text-red-800' :
-                        appt.status === 'tentative' ? 'bg-yellow-100 text-yellow-800' :
-                        'bg-gray-100 text-gray-800'
-                      }`}>
-                        {appt.status}
-                      </span>
-                      {appt.conflict_reason && (
-                        <div className="mt-1 text-xs text-red-600">
-                          ⚠️ {appt.conflict_reason}
+                {appointments.map((appt) => {
+                  const canModify = canModifyAppointment(appt)
+                  const policyMessage = getPolicyMessage(appt)
+                  const isCancelled = appt.status === 'cancelled'
+                  const isCompleted = appt.status === 'completed'
+                  
+                  return (
+                    <div key={appt.id} className="border border-gray-200 rounded p-4">
+                      <div className="font-medium">{appt.client_name}</div>
+                      <div className="text-sm text-gray-500">{new Date(appt.start_time).toLocaleString()}</div>
+                      <div className="text-sm text-gray-500">{appt.service_name || appt.service_description || 'Service'}</div>
+                      <div className="mt-2">
+                        <span className={`px-2 py-1 rounded text-xs ${
+                          appt.status === 'confirmed' ? 'bg-green-100 text-green-800' :
+                          appt.status === 'conflict' ? 'bg-red-100 text-red-800' :
+                          appt.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                          appt.status === 'tentative' ? 'bg-yellow-100 text-yellow-800' :
+                          'bg-gray-100 text-gray-800'
+                        }`}>
+                          {appt.status}
+                        </span>
+                        {appt.conflict_reason && (
+                          <div className="mt-1 text-xs text-red-600">
+                            ⚠️ {appt.conflict_reason}
+                          </div>
+                        )}
+                      </div>
+                      
+                      {/* Policy Message */}
+                      {policyMessage && !isCancelled && !isCompleted && (
+                        <div className="mt-3 bg-yellow-50 border border-yellow-200 rounded-md p-3">
+                          <div className="flex">
+                            <div className="flex-shrink-0">
+                              <svg className="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
+                                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                              </svg>
+                            </div>
+                            <div className="ml-3">
+                              <p className="text-sm text-yellow-800">{policyMessage}</p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      
+                      {/* Action Buttons */}
+                      {!isCancelled && !isCompleted && canModify && (
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            onClick={() => handleRescheduleAppointment(appt)}
+                            className="text-sm bg-indigo-600 text-white px-3 py-1.5 rounded hover:bg-indigo-700 transition-colors"
+                          >
+                            Reschedule
+                          </button>
+                          <button
+                            onClick={() => handleCancelAppointment(appt)}
+                            className="text-sm bg-red-600 text-white px-3 py-1.5 rounded hover:bg-red-700 transition-colors"
+                          >
+                            Cancel
+                          </button>
                         </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>
@@ -328,6 +480,108 @@ export default function Dashboard() {
           </div>
         )}
       </div>
+
+      {/* Reschedule Modal */}
+      {showRescheduleModal && selectedAppointment && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+            <h3 className="text-lg font-semibold mb-4">Reschedule Appointment</h3>
+            <div className="mb-4">
+              <p className="text-sm text-gray-600 mb-2">
+                Current time: {new Date(selectedAppointment.start_time).toLocaleString()}
+              </p>
+              <label htmlFor="newDateTime" className="block text-sm font-medium text-gray-700 mb-2">
+                New Date & Time
+              </label>
+              <input
+                type="datetime-local"
+                id="newDateTime"
+                value={newDateTime}
+                onChange={(e) => setNewDateTime(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            
+            {actionError && (
+              <div className="mb-4 bg-red-50 border border-red-200 rounded-md p-3">
+                <p className="text-sm text-red-800">{actionError}</p>
+              </div>
+            )}
+            
+            <div className="flex gap-3">
+              <button
+                onClick={confirmReschedule}
+                disabled={actionLoading || !newDateTime}
+                className="flex-1 bg-indigo-600 text-white px-4 py-2 rounded-md font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {actionLoading ? 'Rescheduling...' : 'Confirm Reschedule'}
+              </button>
+              <button
+                onClick={() => {
+                  setShowRescheduleModal(false)
+                  setSelectedAppointment(null)
+                  setActionError('')
+                  setNewDateTime('')
+                }}
+                disabled={actionLoading}
+                className="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-md font-medium hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cancel Modal */}
+      {showCancelModal && selectedAppointment && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
+            <h3 className="text-lg font-semibold mb-4">Cancel Appointment</h3>
+            <div className="mb-4">
+              <p className="text-sm text-gray-600 mb-2">
+                Are you sure you want to cancel this appointment?
+              </p>
+              <p className="text-sm text-gray-600">
+                <strong>Client:</strong> {selectedAppointment.client_name}
+              </p>
+              <p className="text-sm text-gray-600">
+                <strong>Time:</strong> {new Date(selectedAppointment.start_time).toLocaleString()}
+              </p>
+              <p className="text-sm text-gray-600">
+                <strong>Service:</strong> {selectedAppointment.service_name || selectedAppointment.service_description || 'Service'}
+              </p>
+            </div>
+            
+            {actionError && (
+              <div className="mb-4 bg-red-50 border border-red-200 rounded-md p-3">
+                <p className="text-sm text-red-800">{actionError}</p>
+              </div>
+            )}
+            
+            <div className="flex gap-3">
+              <button
+                onClick={confirmCancel}
+                disabled={actionLoading}
+                className="flex-1 bg-red-600 text-white px-4 py-2 rounded-md font-medium hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {actionLoading ? 'Cancelling...' : 'Confirm Cancellation'}
+              </button>
+              <button
+                onClick={() => {
+                  setShowCancelModal(false)
+                  setSelectedAppointment(null)
+                  setActionError('')
+                }}
+                disabled={actionLoading}
+                className="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-md font-medium hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

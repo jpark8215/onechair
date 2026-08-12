@@ -2,7 +2,7 @@ import { supabase } from '../supabase'
 
 const API_URL = import.meta.env.VITE_API_URL || '/api'
 
-async function getAuthHeaders(): Promise<HeadersInit> {
+export async function getAuthHeaders(): Promise<HeadersInit> {
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) throw new Error('Not authenticated')
   return {

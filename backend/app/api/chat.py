@@ -21,6 +21,45 @@ from dateutil import parser
 logger = logging.getLogger(__name__)
 
 
+def check_appointment_overlap(
+    stylist_id: str, 
+    start_time: datetime, 
+    end_time: datetime, 
+    db: Session,
+    exclude_appointment_id: str = None
+) -> bool:
+    """
+    Check if there's an existing appointment that overlaps with the given time range.
+    
+    Args:
+        stylist_id: The stylist's ID
+        start_time: Start of the time range to check
+        end_time: End of the time range to check
+        db: Database session
+        exclude_appointment_id: Optional appointment ID to exclude from check (for rescheduling)
+    
+    Returns:
+        True if there's an overlap, False otherwise
+    """
+    query = db.query(Appointment).filter(
+        Appointment.stylist_id == stylist_id,
+        Appointment.status.in_(["confirmed", "tentative", "rescheduled"])
+    )
+    
+    # Exclude specific appointment if provided (for rescheduling)
+    if exclude_appointment_id:
+        query = query.filter(Appointment.id != exclude_appointment_id)
+    
+    # Check for overlapping appointments
+    # Two appointments overlap if: (StartA < EndB) and (EndA > StartB)
+    overlapping = query.filter(
+        Appointment.start_time < end_time,
+        Appointment.end_time > start_time
+    ).first()
+    
+    return overlapping is not None
+
+
 def parse_natural_language_time(time_str: str, stylist_timezone: str = None, duration_minutes: int = 60) -> tuple[datetime, datetime]:
     """
     Parse natural language time expressions like "sunday 2pm", "tomorrow at 3pm", etc.
@@ -275,7 +314,7 @@ async def _create_appointment_from_conversation(
         logger.warning(f"No valid time found, using default: {start_time} - {end_time}")
     
     # Resolve or create service record
-    service_name = collected.get("service", "Service")
+    service_name = collected.get("service_name") or collected.get("service", "Service")
     service = db.query(Service).filter(
         Service.stylist_id == stylist.id, Service.name == service_name
     ).first()
@@ -411,11 +450,11 @@ async def _find_alternative_times(
     db: Session, 
     duration_minutes: int,
     access_token: str
-) -> str:
+) -> tuple[str, list]:
     """
     Find alternative time slots when requested time is unavailable.
     Checks same day alternative times and following week same time.
-    Returns a helpful message with suggestions.
+    Returns a tuple of (message, structured_suggestions).
     """
     try:
         tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
@@ -425,80 +464,107 @@ async def _find_alternative_times(
         parsed_start, parsed_end = parse_natural_language_time(original_request, stylist.timezone, duration_minutes)
         
         suggestions = []
+        structured_suggestions = []
         
         # Try same day, different hours (2pm -> 3pm, 4pm, etc.)
-        original_hour = parsed_start.hour
+        # Convert parsed_start to local timezone for hour manipulation
+        parsed_start_local = parsed_start.astimezone(tz)
+        original_hour = parsed_start_local.hour
         for hour_offset in [1, 2, -1, -2]:  # Try later first, then earlier
             try:
                 alt_hour = original_hour + hour_offset
                 if 9 <= alt_hour <= 18:  # Business hours
-                    alt_start = parsed_start.replace(hour=alt_hour, minute=0, second=0, microsecond=0)
-                    alt_end = alt_start + timedelta(minutes=duration_minutes)
+                    alt_start_local = parsed_start_local.replace(hour=alt_hour, minute=0, second=0, microsecond=0)
+                    alt_end_local = alt_start_local + timedelta(minutes=duration_minutes)
                     
-                    if alt_start > now:
+                    if alt_start_local > now:
                         available = await google_calendar_service.check_availability(
                             access_token=access_token,
                             calendar_id=stylist.google_calendar_id,
-                            start_time=alt_start.astimezone(timezone.utc),
-                            end_time=alt_end.astimezone(timezone.utc),
+                            start_time=alt_start_local.astimezone(timezone.utc),
+                            end_time=alt_end_local.astimezone(timezone.utc),
                         )
                         if available:
-                            time_str = alt_start.strftime("%-I:%M %p")
-                            day_str = alt_start.strftime("%A, %b %d")
-                            suggestions.append(f"{day_str} at {time_str}")
+                            time_str = alt_start_local.strftime("%-I:%M %p")
+                            day_str = alt_start_local.strftime("%A, %b %d")
+                            display_str = f"{day_str} at {time_str}"
+                            suggestions.append(display_str)
+                            structured_suggestions.append({
+                                "display": display_str,
+                                "start_time": alt_start_local.astimezone(timezone.utc).isoformat(),
+                                "end_time": alt_end_local.astimezone(timezone.utc).isoformat()
+                            })
                             break  # Found one good alternative
             except Exception:
                 continue
         
-        # Try same time next week
+        # Try same time for the next 2-3 weeks
         if not suggestions:
-            try:
-                next_week_start = parsed_start + timedelta(days=7)
-                next_week_end = parsed_end + timedelta(days=7)
-                
-                available = await google_calendar_service.check_availability(
-                    access_token=access_token,
-                    calendar_id=stylist.google_calendar_id,
-                    start_time=next_week_start.astimezone(timezone.utc),
-                    end_time=next_week_end.astimezone(timezone.utc),
-                )
-                if available:
-                    time_str = next_week_start.strftime("%-I:%M %p")
-                    day_str = next_week_start.strftime("%A, %b %d")
-                    suggestions.append(f"{day_str} at {time_str}")
-            except Exception:
-                pass
+            for week_offset in [7, 14, 21]:  # Next 3 weeks
+                try:
+                    future_start = parsed_start + timedelta(days=week_offset)
+                    future_end = parsed_end + timedelta(days=week_offset)
+                    
+                    available = await google_calendar_service.check_availability(
+                        access_token=access_token,
+                        calendar_id=stylist.google_calendar_id,
+                        start_time=future_start.astimezone(timezone.utc),
+                        end_time=future_end.astimezone(timezone.utc),
+                    )
+                    if available:
+                        # Convert back to stylist's timezone for display
+                        future_start_local = future_start.astimezone(tz)
+                        time_str = future_start_local.strftime("%-I:%M %p")
+                        day_str = future_start_local.strftime("%A, %b %d")
+                        display_str = f"{day_str} at {time_str}"
+                        suggestions.append(display_str)
+                        structured_suggestions.append({
+                            "display": display_str,
+                            "start_time": future_start.astimezone(timezone.utc).isoformat(),
+                            "end_time": future_end.astimezone(timezone.utc).isoformat()
+                        })
+                        if len(suggestions) >= 2:  # Limit to 2 suggestions
+                            break
+                except Exception:
+                    continue
         
         # Try different day same week
         if not suggestions:
             for day_offset in range(1, 7):  # Try next 6 days
                 try:
-                    alt_start = parsed_start + timedelta(days=day_offset)
-                    alt_start = alt_start.replace(hour=original_hour, minute=0, second=0, microsecond=0)
-                    alt_end = alt_start + timedelta(minutes=duration_minutes)
+                    alt_start_local = parsed_start_local + timedelta(days=day_offset)
+                    alt_start_local = alt_start_local.replace(hour=original_hour, minute=0, second=0, microsecond=0)
+                    alt_end_local = alt_start_local + timedelta(minutes=duration_minutes)
                     
                     available = await google_calendar_service.check_availability(
                         access_token=access_token,
                         calendar_id=stylist.google_calendar_id,
-                        start_time=alt_start.astimezone(timezone.utc),
-                        end_time=alt_end.astimezone(timezone.utc),
+                        start_time=alt_start_local.astimezone(timezone.utc),
+                        end_time=alt_end_local.astimezone(timezone.utc),
                     )
                     if available:
-                        time_str = alt_start.strftime("%-I:%M %p")
-                        day_str = alt_start.strftime("%A, %b %d")
-                        suggestions.append(f"{day_str} at {time_str}")
+                        time_str = alt_start_local.strftime("%-I:%M %p")
+                        day_str = alt_start_local.strftime("%A, %b %d")
+                        display_str = f"{day_str} at {time_str}"
+                        suggestions.append(display_str)
+                        structured_suggestions.append({
+                            "display": display_str,
+                            "start_time": alt_start_local.astimezone(timezone.utc).isoformat(),
+                            "end_time": alt_end_local.astimezone(timezone.utc).isoformat()
+                        })
                         break
                 except Exception:
                     continue
         
         if suggestions:
-            return f"Here are some available alternatives: {', '.join(suggestions)}. Or choose another time."
+            message = f"Here are some available alternatives: {', '.join(suggestions)}. Or choose another time."
+            return message, structured_suggestions
         else:
-            return ""
+            return "", []
             
     except Exception as e:
         logger.error(f"Error finding alternative times: {e}")
-        return ""
+        return "", []
 
 
 # ── State handlers ─────────────────────────────────────────────────────────
@@ -561,6 +627,7 @@ async def _handle_service(
 
     collected = dict(conversation.collected)
     collected["service"] = matched["name"]
+    collected["service_name"] = matched["name"]  # Store as service_name for consistency
     collected["service_duration_minutes"] = matched.get("duration_minutes", 60)
     collected["service_price_cents"] = matched.get("price_cents")
     conversation.collected = collected
@@ -575,6 +642,99 @@ async def _handle_datetime(
     collected = dict(conversation.collected)
     duration_minutes = collected.get("service_duration_minutes", 60)
     
+    # Check if user is accepting a suggested alternative time
+    if "suggested_alternatives" in collected:
+        message_lower = message.lower().strip()
+        alternatives = collected["suggested_alternatives"]
+        
+        # Check if user is accepting with "ok", "yes", or selects a specific alternative
+        if message_lower in ["ok", "yes", "y", "sure", "sounds good", "perfect"]:
+            # Use the first suggested alternative
+            if alternatives:
+                alt = alternatives[0]
+                collected["requested_datetime"] = alt["display"]
+                collected["start_time"] = alt["start_time"]
+                collected["end_time"] = alt["end_time"]
+                collected.pop("suggested_alternatives", None)
+                conversation.collected = collected
+                logger.info(f"User accepted alternative time: {alt['display']}")
+                
+                # Skip ahead if other data is already collected
+                if collected.get("client_name") and collected.get("client_phone") and collected.get("client_email"):
+                    conversation.state = "CONFIRMING"
+                    db.commit()
+                    service = collected.get("service", "your service")
+                    dt_str = alt["display"]
+                    name = collected.get("client_name", "")
+                    email = collected.get("client_email", "")
+                    return (
+                        f"Almost done! Let me confirm:\n\n"
+                        f"• Service: {service}\n"
+                        f"• When: {dt_str}\n"
+                        f"• Name: {name}\n"
+                        f"• Email: {email}\n\n"
+                        f"Reply **yes** (or y/confirm) to confirm, or **no** (or n/change) to modify."
+                    )
+                elif collected.get("client_name") and collected.get("client_phone"):
+                    conversation.state = "COLLECTING_EMAIL"
+                    db.commit()
+                    return "And your email address? I'll send a confirmation there."
+                elif collected.get("client_name"):
+                    conversation.state = "COLLECTING_PHONE"
+                    db.commit()
+                    return "What's a good phone number for you?"
+                
+                conversation.state = "COLLECTING_NAME"
+                db.commit()
+                return "Got it! What's your name?"
+        
+        # Check if user is selecting a specific alternative by time (e.g., "3pm", "4pm")
+        for alt in alternatives:
+            alt_display_lower = alt["display"].lower()
+            if any(time_word in message_lower for time_word in alt_display_lower.split()):
+                collected["requested_datetime"] = alt["display"]
+                collected["start_time"] = alt["start_time"]
+                collected["end_time"] = alt["end_time"]
+                collected.pop("suggested_alternatives", None)
+                conversation.collected = collected
+                logger.info(f"User selected alternative time: {alt['display']}")
+                
+                # Skip ahead if other data is already collected
+                if collected.get("client_name") and collected.get("client_phone") and collected.get("client_email"):
+                    conversation.state = "CONFIRMING"
+                    db.commit()
+                    service = collected.get("service", "your service")
+                    dt_str = alt["display"]
+                    name = collected.get("client_name", "")
+                    email = collected.get("client_email", "")
+                    return (
+                        f"Almost done! Let me confirm:\n\n"
+                        f"• Service: {service}\n"
+                        f"• When: {dt_str}\n"
+                        f"• Name: {name}\n"
+                        f"• Email: {email}\n\n"
+                        f"Reply **yes** (or y/confirm) to confirm, or **no** (or n/change) to modify."
+                    )
+                elif collected.get("client_name") and collected.get("client_phone"):
+                    conversation.state = "COLLECTING_EMAIL"
+                    db.commit()
+                    return "And your email address? I'll send a confirmation there."
+                elif collected.get("client_name"):
+                    conversation.state = "COLLECTING_PHONE"
+                    db.commit()
+                    return "What's a good phone number for you?"
+                
+                conversation.state = "COLLECTING_NAME"
+                db.commit()
+                return "Got it! What's your name?"
+        
+        # Clear suggestions and ask for a new time
+        collected.pop("suggested_alternatives", None)
+        conversation.collected = collected
+        db.commit()
+        logger.info(f"User rejected alternatives, asking for new time")
+        return "What other time would work for you?"
+    
     # Parse time with service duration
     parsed = parse_natural_language_time(message, stylist.timezone, duration_minutes)
 
@@ -584,47 +744,77 @@ async def _handle_datetime(
         collected["start_time"] = start_time.isoformat()
         collected["end_time"] = end_time.isoformat()
 
-        # Availability check if calendar is connected
-        if stylist.google_refresh_token and stylist.google_calendar_id:
+        # Availability check - both Google Calendar and database
+        is_available = True
+        conflict_source = None
+        
+        # First check database for existing appointments
+        if check_appointment_overlap(stylist.id, start_time, end_time, db):
+            is_available = False
+            conflict_source = "database"
+            logger.warning(f"Database overlap detected for {start_time} - {end_time}")
+        
+        # Then check Google Calendar if connected
+        if is_available and stylist.google_refresh_token and stylist.google_calendar_id:
             try:
                 access_token = await google_calendar_service.get_valid_access_token(stylist, db)
-                available = await google_calendar_service.check_availability(
+                calendar_available = await google_calendar_service.check_availability(
                     access_token=access_token,
                     calendar_id=stylist.google_calendar_id,
                     start_time=start_time,
                     end_time=end_time,
                 )
-                if not available:
-                    # Format the requested time for display
-                    try:
-                        import pytz
-                        tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
-                        requested_time_str = start_time.astimezone(tz).strftime("%A, %b %d at %-I:%M %p")
-                    except Exception:
-                        requested_time_str = message
-                    
-                    # Try to find alternative times
-                    alternatives = await _find_alternative_times(
+                if not calendar_available:
+                    is_available = False
+                    conflict_source = "google_calendar"
+                    logger.warning(f"Google Calendar overlap detected for {start_time} - {end_time}")
+            except Exception as e:
+                logger.error(f"Google Calendar availability check failed: {e}")
+                # Don't fail the booking if calendar check fails, but log it
+                # Proceed with database check result
+        
+        if not is_available:
+            # Format the requested time for display
+            try:
+                import pytz
+                tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
+                requested_time_str = start_time.astimezone(tz).strftime("%A, %b %d at %-I:%M %p")
+            except Exception:
+                requested_time_str = message
+            
+            # Try to find alternative times if we have a valid calendar token
+            alternatives = ""
+            structured_alternatives = []
+            if conflict_source == "google_calendar" and stylist.google_refresh_token and stylist.google_calendar_id:
+                try:
+                    access_token = await google_calendar_service.get_valid_access_token(stylist, db)
+                    alternatives, structured_alternatives = await _find_alternative_times(
                         message, stylist, db, duration_minutes, access_token
                     )
-                    
-                    # Clear time fields but keep other collected data
-                    collected.pop("requested_datetime", None)
-                    collected.pop("start_time", None)
-                    collected.pop("end_time", None)
-                    conversation.collected = collected
-                    conversation.state = "COLLECTING_DATETIME"
-                    db.commit()
-                    
-                    if alternatives:
-                        return f"Sorry, {requested_time_str} is already booked. {alternatives}"
-                    else:
-                        return f"Sorry, {requested_time_str} is already booked — do you have another time in mind?"
-            except Exception:
-                pass  # proceed if calendar check fails
+                except Exception as e:
+                    logger.error(f"Failed to find alternative times: {e}", exc_info=True)
+            
+            # Clear time fields but keep other collected data
+            collected.pop("requested_datetime", None)
+            collected.pop("start_time", None)
+            collected.pop("end_time", None)
+            
+            # Store structured alternatives for user to accept
+            if structured_alternatives:
+                collected["suggested_alternatives"] = structured_alternatives
+            
+            conversation.collected = collected
+            conversation.state = "COLLECTING_DATETIME"
+            db.commit()
+            
+            if alternatives:
+                return f"Sorry, {requested_time_str} is already booked. {alternatives}"
+            else:
+                return f"Sorry, {requested_time_str} is already booked — do you have another time in mind?"
 
     else:
         collected["requested_datetime"] = message
+        logger.warning(f"Failed to parse time '{message}', proceeding without availability check")
 
     conversation.collected = collected
     
@@ -712,11 +902,11 @@ async def _handle_confirm(
         if not stylist.stripe_account_id or not stylist.stripe_onboarded:
             # Create appointment directly for non-Stripe stylists
             try:
-                await _create_appointment_from_conversation(
+                from app.services.booking_finalization import finalize_booking
+                await finalize_booking(
                     conversation=conversation,
                     stylist=stylist,
-                    db=db,
-                    deposit_paid=False,
+                    db=db
                 )
                 conversation.state = "TENTATIVE"
                 db.commit()
@@ -743,23 +933,33 @@ async def _handle_confirm(
         is_available = True
         conflict_message = None
         
-        if stylist.google_refresh_token and stylist.google_calendar_id:
-            try:
-                # Parse the time from collected data
-                time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
-                duration_minutes = collected.get("service_duration_minutes", 60)
-                if time_input:
-                    logger.info(f"Checking availability for time: {time_input}")
-                    start_time, end_time = parse_natural_language_time(time_input, stylist.timezone, duration_minutes)
+        # Parse the time from collected data
+        time_input = collected.get("requested_datetime") or collected.get("time") or collected.get("appointment_time")
+        duration_minutes = collected.get("service_duration_minutes", 60)
+        
+        if time_input:
+            logger.info(f"Checking availability for time: {time_input}")
+            start_time, end_time = parse_natural_language_time(time_input, stylist.timezone, duration_minutes)
+            
+            # First check database for existing appointments
+            if check_appointment_overlap(stylist.id, start_time, end_time, db):
+                is_available = False
+                conflict_message = f"Sorry, this time is no longer available. Please choose a different time."
+                logger.warning(f"Database overlap detected for {time_input}")
+            
+            # Then check Google Calendar if connected
+            if is_available and stylist.google_refresh_token and stylist.google_calendar_id:
+                try:
                     access_token = await google_calendar_service.get_valid_access_token(stylist, db)
-                    is_available = await google_calendar_service.check_availability(
+                    calendar_available = await google_calendar_service.check_availability(
                         access_token=access_token,
                         calendar_id=stylist.google_calendar_id,
                         start_time=start_time,
                         end_time=end_time,
                     )
-                    logger.info(f"Availability check result: {is_available}")
-                    if not is_available:
+                    logger.info(f"Google Calendar availability check result: {calendar_available}")
+                    if not calendar_available:
+                        is_available = False
                         # Format the requested time for display
                         try:
                             import pytz
@@ -769,18 +969,21 @@ async def _handle_confirm(
                             requested_time_str = time_input
                         
                         # Try to find alternative times
-                        alternatives = await _find_alternative_times(
+                        alternatives, structured_alternatives = await _find_alternative_times(
                             time_input, stylist, db, duration_minutes, access_token
                         )
                         if alternatives:
                             conflict_message = f"Sorry, {requested_time_str} is no longer available. {alternatives}"
+                            # Store structured alternatives for user to accept
+                            if structured_alternatives:
+                                collected["suggested_alternatives"] = structured_alternatives
                         else:
                             conflict_message = f"Sorry, {requested_time_str} is no longer available. Please choose a different time."
-                        logger.warning(f"Availability check failed for {time_input}")
-            except Exception as e:
-                logger.error(f"Availability check failed: {e}")
-                # If check fails, proceed but warn user
-                conflict_message = "I couldn't verify availability. Please proceed, but the stylist will confirm the time."
+                        logger.warning(f"Google Calendar overlap detected for {time_input}")
+                except Exception as e:
+                    logger.error(f"Google Calendar availability check failed: {e}", exc_info=True)
+                    # If check fails, proceed but warn user
+                    conflict_message = "I couldn't verify availability with Google Calendar. Please proceed, but the stylist will confirm the time."
 
         if not is_available:
             # Don't create payment session, ask user to choose different time
@@ -795,7 +998,7 @@ async def _handle_confirm(
             return conflict_message
 
         try:
-            service_name = collected.get("service", "Appointment")
+            service_name = collected.get("service_name") or collected.get("service", "Appointment")
             service_obj = (
                 db.query(Service)
                 .filter(Service.stylist_id == stylist.id, Service.name == service_name)
