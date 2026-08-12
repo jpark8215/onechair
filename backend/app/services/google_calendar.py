@@ -143,7 +143,8 @@ class GoogleCalendarOAuthService:
         description: str,
         start_time: datetime,
         end_time: datetime,
-        attendee_email: Optional[str] = None
+        attendee_email: Optional[str] = None,
+        appointment_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Create an event in Google Calendar.
@@ -173,6 +174,12 @@ class GoogleCalendarOAuthService:
             "end": {
                 "dateTime": end_time.isoformat(),
                 "timeZone": "UTC"
+            },
+            "extendedProperties": {
+                "private": {
+                    "onechair_appointment": "true",
+                    "appointment_id": appointment_id or ""
+                }
             }
         }
 
@@ -272,6 +279,96 @@ class GoogleCalendarOAuthService:
             response.raise_for_status()
             data = response.json()
             return data.get("items", [])
+    
+    async def watch_calendar_events(
+        self,
+        access_token: str,
+        calendar_id: str,
+        webhook_url: str,
+        channel_id: str,
+        channel_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Set up push notifications for calendar events.
+        
+        Args:
+            access_token: Valid OAuth access token
+            calendar_id: Google Calendar ID
+            webhook_url: URL to receive notifications
+            channel_id: Unique ID for this notification channel
+            channel_token: Optional verification token
+            
+        Returns:
+            Channel creation response with resource ID and expiration
+        """
+        import uuid
+        
+        watch_data = {
+            "id": channel_id,
+            "type": "web_hook",
+            "address": webhook_url
+        }
+        
+        if channel_token:
+            watch_data["token"] = channel_token
+        
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.calendar_api_base}/calendars/{calendar_id}/events/watch",
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json"
+                    },
+                    json=watch_data
+                )
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Failed to set up calendar watch: {e}")
+            raise ValueError(f"Failed to set up calendar watch: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error setting up calendar watch: {e}")
+            raise ValueError("An unexpected error occurred while setting up calendar watch")
+    
+    async def stop_calendar_watch(
+        self,
+        access_token: str,
+        channel_id: str,
+        resource_id: str
+    ) -> bool:
+        """
+        Stop watching for calendar events.
+        
+        Args:
+            access_token: Valid OAuth access token
+            channel_id: Channel ID to stop watching
+            resource_id: Resource ID from the original watch request
+            
+        Returns:
+            True if successful
+        """
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.calendar_api_base}/channels/stop",
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "id": channel_id,
+                        "resourceId": resource_id
+                    }
+                )
+                response.raise_for_status()
+                return True
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Failed to stop calendar watch: {e}")
+            raise ValueError(f"Failed to stop calendar watch: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error stopping calendar watch: {e}")
+            raise ValueError("An unexpected error occurred while stopping calendar watch")
 
 
 # Global instance

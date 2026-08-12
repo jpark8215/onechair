@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import httpx
 import logging
+import uuid
 from app.core.database import get_db
 from app.core.config import settings
 from app.core.security import encrypt_token
@@ -161,16 +162,43 @@ async def update_google_calendar(
     db: Session = Depends(get_db)
 ):
     """
-    Update the stylist's selected Google Calendar ID.
+    Update the stylist's selected Google Calendar ID and set up webhook for sync.
     """
     logger.info(f"Updating Google Calendar ID to {calendar_data.calendar_id} for stylist {current_stylist.id}")
     
     current_stylist.google_calendar_id = calendar_data.calendar_id
+    
+    # Set up webhook for calendar sync
+    try:
+        webhook_url = f"{settings.APP_URL}/api/webhooks/calendar"
+        channel_id = str(uuid.uuid4())
+        channel_token = getattr(settings, 'GOOGLE_WEBHOOK_VERIFICATION_TOKEN', None)
+        
+        access_token = await google_calendar_service.get_valid_access_token(current_stylist, db)
+        watch_response = await google_calendar_service.watch_calendar_events(
+            access_token=access_token,
+            calendar_id=calendar_data.calendar_id,
+            webhook_url=webhook_url,
+            channel_id=channel_id,
+            channel_token=channel_token
+        )
+        
+        # Store webhook channel info
+        current_stylist.webhook_channel_id = channel_id
+        current_stylist.webhook_channel_expiration = datetime.now(timezone.utc) + timedelta(seconds=int(watch_response.get("expiration", 0) / 1000))
+        
+        logger.info(f"Successfully set up webhook channel {channel_id} for stylist {current_stylist.id}")
+    except Exception as e:
+        logger.error(f"Failed to set up webhook for calendar sync: {e}", exc_info=True)
+        # Don't fail the calendar selection if webhook setup fails
+        # The calendar will still work, just without real-time sync
+    
     db.commit()
     db.refresh(current_stylist)
     
     logger.info(f"Successfully updated Google Calendar ID for stylist {current_stylist.id}")
     return {
         "message": "Calendar updated successfully",
-        "calendar_id": current_stylist.google_calendar_id
+        "calendar_id": current_stylist.google_calendar_id,
+        "webhook_enabled": current_stylist.webhook_channel_id is not None
     }

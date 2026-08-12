@@ -379,6 +379,7 @@ async def _create_appointment_from_conversation(
                 start_time=start_time,
                 end_time=end_time,
                 attendee_email=collected.get("client_email"),
+                appointment_id=str(appointment.id)
             )
             appointment.google_event_id = cal_event.get("id")
             db.commit()

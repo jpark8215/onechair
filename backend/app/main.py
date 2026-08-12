@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from contextlib import asynccontextmanager
+import logging
 from app.core.config import settings, validate_settings
 from app.api.health import router as health_router
 from app.api.conversations import router as conversations_router
@@ -17,13 +19,46 @@ from app.api.frontend import router as frontend_router
 from app.api.auth import router as auth_router
 from app.api.book import router as book_router
 from app.api.booking_confirm import router as booking_confirm_router
+from app.api.calendar_webhooks import router as calendar_webhooks_router
+from app.services.calendar_sync_service import calendar_sync_service
 
 validate_settings()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Manage application lifespan events."""
+    # Startup
+    logger = logging.getLogger(__name__)
+    logger.info("Running initial calendar sync...")
+    try:
+        await calendar_sync_service.sync_all_stylists()
+        logger.info("Initial calendar sync completed")
+    except Exception as e:
+        logger.error(f"Failed to run initial calendar sync: {e}", exc_info=True)
+    
+    # Start background sync service
+    logger.info("Starting calendar sync service...")
+    try:
+        await calendar_sync_service.start()
+        logger.info("Calendar sync service started successfully (5-minute interval)")
+    except Exception as e:
+        logger.error(f"Failed to start calendar sync service: {e}", exc_info=True)
+    
+    yield
+    
+    # Shutdown
+    logger.info("Stopping calendar sync service...")
+    try:
+        await calendar_sync_service.stop()
+        logger.info("Calendar sync service stopped successfully")
+    except Exception as e:
+        logger.error(f"Failed to stop calendar sync service: {e}", exc_info=True)
 
 app = FastAPI(
     title="OneChair API",
     description="AI-powered web booking for stylists",
     version="0.2.0",
+    lifespan=lifespan
 )
 
 templates = Jinja2Templates(directory="app/templates")
@@ -55,6 +90,7 @@ app.include_router(auth_router, prefix="/api", tags=["auth"])
 app.include_router(book_router, tags=["book"])  # public, no /api prefix
 app.include_router(booking_confirm_router, tags=["booking_confirm"])  # public, no /api prefix
 app.include_router(frontend_router, tags=["frontend"])
+app.include_router(calendar_webhooks_router, prefix="/api", tags=["calendar_webhooks"])
 
 
 @app.get("/")

@@ -35,6 +35,9 @@ class Stylist(Base):
     google_refresh_token = Column(Text, nullable=True)   # encrypted
     google_access_token = Column(Text, nullable=True)    # encrypted
     google_token_expires_at = Column(DateTime(timezone=True), nullable=True)
+    webhook_channel_id = Column(String, nullable=True)  # Google webhook channel ID
+    webhook_channel_expiration = Column(DateTime(timezone=True), nullable=True)
+    calendar_sync_token = Column(String, nullable=True)  # For incremental sync
 
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
