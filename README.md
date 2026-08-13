@@ -22,10 +22,10 @@ React chat widget
       ▼
 FastAPI state machine (app/api/chat.py)
       │
-      ├── Gemini AI (fallback responses)
+      ├── Gemini AI (conversation handling)
       ├── Google Calendar (availability check + event creation)
       ├── Stripe Checkout (deposit link sent in chat)
-      └── Resend (confirmation emails — placeholder if no API key)
+      └── Resend (email notifications — placeholder if no API key)
 
 Stripe webhook → /api/webhooks/stripe
       │
@@ -33,6 +33,10 @@ Stripe webhook → /api/webhooks/stripe
       ├── Creates Google Calendar event
       ├── Emails client (confirmation)
       └── Emails stylist (new booking alert)
+
+Background services:
+      ├── Calendar sync service (1-minute interval sync)
+      └── Calendar webhooks (real-time Google Calendar updates)
 ```
 
 ## Project Structure
@@ -43,17 +47,20 @@ onechair/
 │   └── app/
 │       ├── api/
 │       │   ├── book.py          ← public booking endpoints (no auth)
+│       │   ├── booking_confirm.py ← appointment management via magic links
 │       │   ├── chat.py          ← conversation state machine
 │       │   ├── stylists.py      ← profile CRUD
-│       │   ├── appointments.py
-│       │   ├── stripe_webhooks.py
-│       │   ├── google_auth.py
-│       │   ├── stripe_auth.py
-│       │   ├── auth.py
-│       │   ├── calendar.py
-│       │   ├── payments.py
-│       │   ├── conversations.py
-│       │   └── frontend.py
+│       │   ├── appointments.py  ← appointment management API
+│       │   ├── conversations.py ← conversation history
+│       │   ├── stripe_webhooks.py ← Stripe payment webhooks
+│       │   ├── calendar_webhooks.py ← Google Calendar webhooks
+│       │   ├── google_auth.py   ← Google OAuth flow
+│       │   ├── stripe_auth.py   ← Stripe Connect integration
+│       │   ├── auth.py          ← authentication endpoints
+│       │   ├── calendar.py      ← calendar operations
+│       │   ├── payments.py      ← payment operations
+│       │   ├── frontend.py      ← frontend serving
+│       │   └── health.py        ← health check endpoint
 │       ├── core/
 │       │   ├── config.py
 │       │   ├── database.py
@@ -61,11 +68,21 @@ onechair/
 │       │   ├── supabase_auth.py
 │       │   └── exceptions.py    ← custom error classes
 │       ├── models/
+│       │   ├── stylist.py
+│       │   ├── conversation.py
+│       │   ├── appointment.py
+│       │   ├── service.py
+│       │   ├── booking_token.py ← magic link tokens
+│       │   └── webhook_log.py
 │       ├── services/
-│       │   ├── gemini.py
-│       │   ├── google_calendar.py
-│       │   ├── stripe.py
-│       │   ├── resend.py        ← email notifications
+│       │   ├── gemini.py        ← Gemini AI conversation
+│       │   ├── google_calendar.py ← Google Calendar integration
+│       │   ├── stripe.py        ← Stripe payments
+│       │   ├── resend.py        ← Resend email service
+│       │   ├── calendar_sync_service.py ← background calendar sync
+│       │   ├── notification_service.py ← email notification orchestration
+│       │   ├── token_service.py ← magic link management
+│       │   ├── booking_finalization.py ← appointment creation
 │       │   └── location.py      ← ZIP geocoding
 │       └── utils/
 │           ├── oauth.py          ← OAuth utilities
@@ -80,13 +97,23 @@ onechair/
 │       │   ├── SettingsForm.tsx
 │       │   └── StripeOnboarding.tsx  ← embedded Stripe onboarding
 │       ├── pages/
-│       │   ├── BookingPage.tsx  ← public chat widget
-│       │   ├── Dashboard.tsx
-│       │   ├── Onboarding.tsx
-│       │   ├── Login.tsx
-│       │   └── GoogleCallback.tsx
+│       │   ├── booking/
+│       │   │   ├── BookingPage.tsx  ← public chat widget
+│       │   │   └── BookingConfirmPage.tsx ← appointment management
+│       │   ├── dashboard/
+│       │   │   ├── Dashboard.tsx ← main dashboard
+│       │   │   └── ConversationDetails.tsx ← conversation view
+│       │   ├── auth/
+│       │   │   ├── Onboarding.tsx
+│       │   │   ├── Login.tsx
+│       │   │   ├── Signup.tsx
+│       │   │   └── GoogleCallback.tsx
 │       └── hooks/
 │           └── useApi.ts
+├── infra/
+│   └── docker/
+│       ├── docker-compose.yml ← Docker deployment
+│       └── Dockerfile
 ├── supabase_schema.sql
 ├── .env.example
 └── DEPLOYMENT.md
@@ -123,7 +150,7 @@ Optional:
 | Variable | Description |
 |---|---|
 | `DEFAULT_TIMEZONE` | Default timezone for new stylists (default: America/Chicago) |
-| `RESEND_API_KEY` | Resend email — logs to stdout if absent |
+| `RESEND_API_KEY` | Resend API key for email notifications — logs to stdout if absent |
 | `EMAIL_FROM` | Sender address (default: `bookings@onechair.app`) |
 
 ### Local development
@@ -223,6 +250,66 @@ INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
      → AWAITING_PAYMENT → BOOKED
 ```
 
+## Key Features
+
+### AI-Powered Booking
+- Conversational booking flow using Gemini AI (Google Cloud)
+- Natural language time parsing (e.g., "tomorrow at 2pm", "next Monday")
+- Smart conversation state machine
+- Fallback AI responses for out-of-scope queries
+
+### Google Cloud Integration
+- **Google AI Studio (Gemini API)**: AI conversation handling and intelligent responses
+- **Google Calendar API**: Availability checking, event creation, and real-time sync
+- **Google OAuth 2.0**: Secure authentication for calendar access
+
+### Calendar Integration
+- Google Calendar OAuth for stylists
+- Real-time availability checking
+- Automatic event creation on booking
+- Background sync service (1-minute interval)
+- Calendar webhooks for instant updates
+- Event rescheduling detection
+- Cancellation sync from calendar
+
+### Payment Processing
+- Stripe Connect for payments
+- Embedded onboarding for stylists
+- Deposit collection during booking
+- Platform fee support (configurable percentage)
+- Stripe webhook handling
+
+### Email Notifications (Resend)
+- Resend email service for transactional emails
+- Client confirmation emails after booking
+- Stylist notification emails for new bookings
+- Cancellation and reschedule notifications
+- Tentative booking emails for manual payment cases
+- Placeholder templates if Resend API key not configured (logs to stdout)
+
+### Appointment Management
+- Dashboard appointment list with status filtering
+- Appointment cancellation with 48-hour policy
+- Appointment rescheduling with overlap detection
+- Magic link tokens for client self-service
+- Email notifications for all appointment changes
+
+### Client Features
+- Public booking pages via shareable URLs
+- No app download required
+- Mobile-responsive chat interface
+- Payment success pages
+- Appointment confirmation via magic links
+
+### Stylist Dashboard
+- Setup status tracking
+- Profile and services management
+- Location and service radius configuration
+- Google Calendar connection
+- Stripe Connect onboarding
+- Conversation history review
+- Appointment management
+
 ## Onboarding checklist (dashboard)
 
 | Step | Required |
@@ -240,10 +327,18 @@ INIT → COLLECTING_SERVICE → COLLECTING_DATETIME → COLLECTING_NAME
 - [x] Stripe deposit flow with embedded onboarding
 - [x] Google Calendar availability + event creation
 - [x] Resend email notifications (placeholder templates)
-- [ ] 48-hour reminder emails (cron job)
+- [x] Background calendar sync service (1-minute interval)
+- [x] Google Calendar webhooks for real-time updates
 - [x] Calendar picker post-OAuth
+- [x] Dashboard appointment management (list, view, cancel, reschedule)
+- [x] 48-hour modification policy enforcement
+- [x] Appointment overlap detection
+- [x] Magic link tokens for appointment management
+- [x] Conversation history and details view
+- [x] Natural language time parsing
+- [x] Multi-timezone support
+- [ ] 48-hour reminder emails (cron job)
 - [ ] Working hours enforcement
-- [ ] Dashboard appointment actions (cancel, reschedule)
 - [x] Code organization and refactoring
 - [x] Error handling improvements
 - [x] Configurable timezone support

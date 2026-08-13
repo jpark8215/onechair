@@ -40,9 +40,17 @@ docker compose -f infra/docker/docker-compose.yml up --build
 
 This will start:
 - Backend: http://localhost:8000
+- Frontend: http://localhost:5173
 - API docs: http://localhost:8000/docs
 
-Note: Docker setup only includes the backend. Frontend should be run separately if needed.
+The Docker setup includes both backend and frontend services with hot-reload enabled for development.
+
+**Background Services:**
+The backend automatically starts a background calendar sync service that:
+- Syncs Google Calendar events every 1 minute
+- Detects calendar changes (cancellations, rescheduling)
+- Updates appointment status automatically
+- Requires Google Calendar OAuth to be configured
 
 ### 4. Test webhooks with ngrok
 
@@ -67,9 +75,28 @@ Use the ngrok URL for:
 
 ### Prerequisites
 
-- Hostinger VPS with SSH access (Docker deployment requires VPS)
-- Domain name configured in Hostinger
-- Supabase project (https://fcmsxbmbdnrssahzlnbf.supabase.co)
+- VPS with SSH access (Docker deployment requires VPS)
+- Domain name configured
+- Supabase project
+- Google Cloud project (for Gemini API and Google Calendar)
+- Stripe Connect platform account
+
+### Google Cloud Setup
+
+The application uses Google Cloud services which require initial setup:
+
+1. **Google AI Studio (Gemini API)**:
+   - Go to [Google AI Studio](https://aistudio.google.com)
+   - Create an API key for Gemini
+   - Add `GOOGLE_AI_STUDIO_API_KEY` to your `.env` file
+
+2. **Google Calendar API**:
+   - Go to [Google Cloud Console](https://console.cloud.google.com)
+   - Create a project or use existing
+   - Enable Google Calendar API
+   - Create OAuth 2.0 credentials (Web application)
+   - Add your domain to authorized redirect URIs
+   - Add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to your `.env` file
 
 ## Option 1: Docker Deployment (Recommended)
 
@@ -112,14 +139,15 @@ nano .env
 ```
 
 Update the following variables:
-- `DATABASE_URL` - Use your Supabase connection string: `postgresql+psycopg2://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
-- `SUPABASE_URL` - `https://fcmsxbmbdnrssahzlnbf.supabase.co`
+- `DATABASE_URL` - Use your Supabase connection string: `postgresql+psycopg2://postgres:[YOUR-SUPABASE-PASSWORD]@db.your-project.supabase.co:5432/postgres`
+- `SUPABASE_URL` - Your Supabase project URL: `https://your-project.supabase.co`
 - `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
 - `SUPABASE_ANON_KEY` - Your Supabase anon key
 - `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
 - `FRONTEND_URL` - Your domain
 - `DEFAULT_TIMEZONE` - Default timezone for new stylists (default: America/Chicago)
 - `ENCRYPTION_KEY` - For encrypting stylist credentials in database
+- `GOOGLE_AI_STUDIO_API_KEY` - Your Google AI Studio API key for Gemini
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar OAuth flows)
 - `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
 - `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
@@ -133,6 +161,13 @@ After deployment, set up your Stripe webhook:
 2. Endpoint URL: `https://yourdomain.com/api/webhooks/stripe`
 3. Select events: `checkout.session.completed`
 4. Copy the webhook signing secret to `STRIPE_WEBHOOK_SECRET` in `.env`
+
+**Google Calendar Webhook Setup:**
+After deployment, set up Google Calendar webhooks for real-time sync:
+1. The application will automatically set up webhooks when stylists connect their Google Calendar
+2. Webhook endpoint: `https://yourdomain.com/api/webhooks/calendar`
+3. This enables instant synchronization when calendar events are modified
+4. The background sync service (1-minute interval) provides additional backup sync
 
 ### 5. Build and start containers
 
@@ -173,7 +208,26 @@ server {
     listen 80;
     server_name yourdomain.com www.yourdomain.com;
 
+    # Frontend (React app)
     location / {
+        proxy_pass http://localhost:5173;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Backend API
+    location /api/ {
+        proxy_pass http://localhost:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Public booking endpoints
+    location /book/ {
         proxy_pass http://localhost:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -259,6 +313,9 @@ pip install poetry
 ```bash
 cd backend
 poetry install
+cd ../frontend
+npm install
+npm run build
 ```
 
 ### 6. Configure environment
@@ -269,14 +326,15 @@ nano .env
 ```
 
 Update the following variables:
-- `DATABASE_URL` - Use your Supabase connection string: `postgresql+psycopg2://postgres:[YOUR-SUPABASE-PASSWORD]@db.fcmsxbmbdnrssahzlnbf.supabase.co:5432/postgres`
-- `SUPABASE_URL` - `https://fcmsxbmbdnrssahzlnbf.supabase.co`
+- `DATABASE_URL` - Use your Supabase connection string: `postgresql+psycopg2://postgres:[YOUR-SUPABASE-PASSWORD]@db.your-project.supabase.co:5432/postgres`
+- `SUPABASE_URL` - Your Supabase project URL: `https://your-project.supabase.co`
 - `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
 - `SUPABASE_ANON_KEY` - Your Supabase anon key
 - `APP_URL` - Your domain (e.g., `https://yourdomain.com`)
 - `FRONTEND_URL` - Your domain
 - `DEFAULT_TIMEZONE` - Default timezone for new stylists (default: America/Chicago)
 - `ENCRYPTION_KEY` - For encrypting stylist credentials in database
+- `GOOGLE_AI_STUDIO_API_KEY` - Your Google AI Studio API key for Gemini
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Platform OAuth credentials (for Google Calendar OAuth flows)
 - `STRIPE_CLIENT_ID` / `STRIPE_PLATFORM_SECRET_KEY` - Stripe Connect platform credentials
 - `STRIPE_WEBHOOK_SECRET` - Your Stripe webhook secret
@@ -291,7 +349,49 @@ Run the Supabase schema SQL file in your Supabase project:
 2. Open `supabase_schema.sql` from the repository
 3. Execute the SQL to create all tables
 
-### 8. Install and configure Gunicorn
+### 8. Install and configure frontend serving
+
+For production, you'll need to serve the built React frontend. Install a simple HTTP server:
+
+```bash
+sudo apt install -y npm
+cd /var/www/onechair/frontend
+npm install
+npm run build
+sudo npm install -g serve
+```
+
+Create a systemd service for the frontend:
+
+```bash
+sudo nano /etc/systemd/system/onechair-frontend.service
+```
+
+Add this content:
+```ini
+[Unit]
+Description=OneChair Frontend
+After=network.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/onechair/frontend
+Environment="PATH=/usr/bin"
+ExecStart=/usr/bin/serve -s build -l 5173
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Start the frontend service:
+```bash
+sudo systemctl start onechair-frontend
+sudo systemctl enable onechair-frontend
+```
+
+### 10. Install and configure Gunicorn
 
 ```bash
 pip install gunicorn
@@ -338,7 +438,26 @@ server {
     listen 80;
     server_name yourdomain.com www.yourdomain.com;
 
+    # Frontend (React app)
     location / {
+        proxy_pass http://localhost:5173;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Backend API
+    location /api/ {
+        proxy_pass http://unix:/var/www/onechair/backend/onechair.sock;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Public booking endpoints
+    location /book/ {
         proxy_pass http://unix:/var/www/onechair/backend/onechair.sock;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -355,7 +474,7 @@ sudo nginx -t
 sudo systemctl restart nginx
 ```
 
-### 10. Set up SSL with Let's Encrypt
+### 12. Set up SSL with Let's Encrypt
 
 ```bash
 sudo apt install certbot python3-certbot-nginx
@@ -363,6 +482,12 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
 ```
 
 ## Option 3: Shared Hosting (cPanel)
+
+**Note:** Shared hosting is not recommended for this application due to:
+- Background calendar sync service requirements
+- Real-time webhook processing
+- Multiple service dependencies (backend + frontend)
+- Consider VPS or Docker deployment instead
 
 ### 1. Upload files
 
