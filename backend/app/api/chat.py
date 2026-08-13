@@ -186,8 +186,6 @@ STATES = [
     "TENTATIVE",
     "BOOKED",
     "CONFLICT",
-    "ENDED",
-    "CANCELLED",
 ]
 
 
@@ -237,10 +235,6 @@ async def process_message(
         reply = "You're all set! Check your email for confirmation details."
     elif state == "CONFLICT":
         reply = "There was a scheduling conflict with your booking. The stylist will contact you to reschedule. Your payment has been processed."
-    elif state == "ENDED":
-        reply = "This conversation has ended. Please start a new booking to continue."
-    elif state == "CANCELLED":
-        reply = "This booking has been cancelled. Please start a new booking if you'd like to reschedule."
     else:
         reply = await _ai_fallback(conversation, user_message, stylist)
 
