@@ -628,7 +628,7 @@ async def _handle_service(
     conversation.collected = collected
     conversation.state = "COLLECTING_DATETIME"
     db.commit()
-    return "What date and time works for you? (e.g. \"Friday at 2pm\" or \"Dec 15 at 11am\")"
+    return "What date and time works for you?" + "\n" + "(e.g. \"Friday at 2pm\" or \"12/15 at 11am\")"
 
 
 async def _handle_datetime(
