@@ -14,8 +14,8 @@ from app.services.google_calendar import google_calendar_service
 
 logger = logging.getLogger(__name__)
 
-# Sync interval in seconds (5 minutes for development)
-SYNC_INTERVAL = 300
+# Sync interval in seconds (1 minute for more responsive updates)
+SYNC_INTERVAL = 60
 
 async def sync_calendar_events(stylist, db):
     """
@@ -30,13 +30,21 @@ async def sync_calendar_events(stylist, db):
         access_token = await google_calendar_service.get_valid_access_token(stylist, db)
         
         # Fetch events from Google Calendar
+        # Use a wider time range to catch rescheduled events
+        from datetime import datetime, timedelta
+        time_min = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        time_max = (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()
+        
         params = {
+            "timeMin": time_min,
+            "timeMax": time_max,
             "singleEvents": True,
             "orderBy": "startTime"
         }
         
-        if stylist.calendar_sync_token:
-            params["syncToken"] = stylist.calendar_sync_token
+        # Disable incremental sync for now to ensure we catch all changes
+        # if stylist.calendar_sync_token:
+        #     params["syncToken"] = stylist.calendar_sync_token
         
         # Fetch events
         async with httpx.AsyncClient() as client:
@@ -48,10 +56,10 @@ async def sync_calendar_events(stylist, db):
             response.raise_for_status()
             data = response.json()
         
-        # Update sync token for next incremental sync
-        if "nextSyncToken" in data:
-            stylist.calendar_sync_token = data["nextSyncToken"]
-            db.commit()
+        # Don't update sync token for now to ensure full syncs
+        # if "nextSyncToken" in data:
+        #     stylist.calendar_sync_token = data["nextSyncToken"]
+        #     db.commit()
         
         events = data.get("items", [])
         logger.info(f"Fetched {len(events)} events from Google Calendar for stylist {stylist.id}")
@@ -142,12 +150,17 @@ async def sync_calendar_events(stylist, db):
             else:
                 # Event exists or was modified
                 if appointment:
-                    # Update existing appointment times if they changed
+                    # Update existing appointment times and status if they changed
+                    if appointment.status != "confirmed":
+                        appointment.status = "confirmed"
+                        db.commit()
+                        logger.info(f"Restored appointment {appointment.id} to confirmed status")
+                    
                     if appointment.start_time != start_dt or appointment.end_time != end_dt:
                         appointment.start_time = start_dt
                         appointment.end_time = end_dt
                         db.commit()
-                        logger.info(f"Updated appointment {appointment.id} times from Google Calendar")
+                        logger.info(f"Updated appointment {appointment.id} times from Google Calendar (reschedule)")
                 else:
                     # New event - ignore for now (only sync OneChair events)
                     if is_onechair_event:
