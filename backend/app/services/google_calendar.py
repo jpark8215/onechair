@@ -204,6 +204,114 @@ class GoogleCalendarOAuthService:
         except Exception as e:
             logger.error(f"Unexpected error creating calendar event: {e}")
             raise ValueError("An unexpected error occurred while creating the calendar event")
+
+    async def update_calendar_event(
+        self,
+        access_token: str,
+        calendar_id: str,
+        event_id: str,
+        summary: str,
+        description: str,
+        start_time: datetime,
+        end_time: datetime,
+        attendee_email: Optional[str] = None,
+        appointment_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Update an existing event in Google Calendar.
+
+        Args:
+            access_token: Valid OAuth access token
+            calendar_id: Google Calendar ID
+            event_id: Google Calendar event ID to update
+            summary: Event title
+            description: Event description
+            start_time: Event start time (datetime object)
+            end_time: Event end time (datetime object)
+            attendee_email: Optional attendee email
+            appointment_id: Optional appointment ID for tracking
+
+        Returns:
+            Updated event data from Google Calendar API
+
+        Raises:
+            ValueError: If event update fails
+        """
+        event_data = {
+            "summary": summary,
+            "description": description,
+            "start": {
+                "dateTime": start_time.isoformat(),
+                "timeZone": "UTC"
+            },
+            "end": {
+                "dateTime": end_time.isoformat(),
+                "timeZone": "UTC"
+            },
+            "extendedProperties": {
+                "private": {
+                    "onechair_appointment": "true",
+                    "appointment_id": appointment_id or ""
+                }
+            }
+        }
+
+        if attendee_email:
+            event_data["attendees"] = [{"email": attendee_email}]
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.patch(
+                    f"{self.calendar_api_base}/calendars/{calendar_id}/events/{event_id}",
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json"
+                    },
+                    json=event_data
+                )
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Google Calendar event update failed: {e}")
+            raise ValueError(f"Failed to update calendar event: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error updating calendar event: {e}")
+            raise ValueError("An unexpected error occurred while updating the calendar event")
+
+    async def delete_calendar_event(
+        self,
+        access_token: str,
+        calendar_id: str,
+        event_id: str
+    ) -> bool:
+        """
+        Delete an event from Google Calendar.
+
+        Args:
+            access_token: Valid OAuth access token
+            calendar_id: Google Calendar ID
+            event_id: Google Calendar event ID to delete
+
+        Returns:
+            True if successful
+
+        Raises:
+            ValueError: If event deletion fails
+        """
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.delete(
+                    f"{self.calendar_api_base}/calendars/{calendar_id}/events/{event_id}",
+                    headers={"Authorization": f"Bearer {access_token}"}
+                )
+                response.raise_for_status()
+                return True
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Google Calendar event deletion failed: {e}")
+            raise ValueError(f"Failed to delete calendar event: {e.response.status_code}")
+        except Exception as e:
+            logger.error(f"Unexpected error deleting calendar event: {e}")
+            raise ValueError("An unexpected error occurred while deleting the calendar event")
     
     async def check_availability(
         self,

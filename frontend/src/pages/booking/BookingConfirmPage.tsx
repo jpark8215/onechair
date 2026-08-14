@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { format, parseISO, addDays, addHours, setHours, setMinutes, isAfter, isBefore } from 'date-fns'
 
 type AppointmentDetails = {
   appointment_id: string
@@ -13,6 +14,7 @@ type AppointmentDetails = {
   magic_link: string
   can_modify: boolean
   policy_message: string | null
+  token_expired?: boolean
 }
 
 export default function BookingConfirmPage() {
@@ -22,9 +24,16 @@ export default function BookingConfirmPage() {
   const [error, setError] = useState('')
   const [actionLoading, setActionLoading] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [actionSuccess, setActionSuccess] = useState('')
   const [showRescheduleForm, setShowRescheduleForm] = useState(false)
-  const [newDateTime, setNewDateTime] = useState('')
+  const [newDate, setNewDate] = useState('')
+  const [newHour, setNewHour] = useState('')
+  const [newMinute, setNewMinute] = useState('')
   const navigate = useNavigate()
+
+  // Generate time options
+  const hours = Array.from({ length: 12 }, (_, i) => i + 9) // 9 AM to 8 PM
+  const minutes = ['00', '15', '30', '45'] // 15-minute intervals
 
   useEffect(() => {
     loadAppointment()
@@ -67,6 +76,7 @@ export default function BookingConfirmPage() {
 
     setActionLoading(true)
     setActionError('')
+    setActionSuccess('')
 
     try {
       const response = await fetch(`/api/booking/confirm/${token}/cancel`, {
@@ -79,8 +89,10 @@ export default function BookingConfirmPage() {
       }
 
       setActionLoading(false)
-      // Reload the appointment to show updated status
-      loadAppointment()
+      setActionSuccess('Appointment successfully cancelled!')
+      // Update appointment status locally to show cancellation success
+      // Don't reload since the token is now expired
+      setAppointment({ ...appointment, status: 'cancelled' })
     } catch (err: any) {
       setActionError(err.message || 'Failed to cancel appointment')
       setActionLoading(false)
@@ -89,16 +101,24 @@ export default function BookingConfirmPage() {
 
   const handleReschedule = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!appointment || !token || !newDateTime) return
+    if (!appointment || !token || !newDate || !newHour || !newMinute) {
+      setActionError('Please select date, hour, and minute')
+      return
+    }
 
     setActionLoading(true)
     setActionError('')
+    setActionSuccess('')
 
     try {
+      // Combine date and time into proper ISO format
+      const combinedDateTime = new Date(`${newDate}T${newHour}:${newMinute}:00`)
+      const isoDateTime = combinedDateTime.toISOString()
+
       const response = await fetch(`/api/booking/confirm/${token}/reschedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ new_start_time: newDateTime }),
+        body: JSON.stringify({ new_start_time: isoDateTime }),
       })
 
       if (!response.ok) {
@@ -109,6 +129,10 @@ export default function BookingConfirmPage() {
       const data = await response.json()
       setActionLoading(false)
       setShowRescheduleForm(false)
+      setNewDate('')
+      setNewHour('')
+      setNewMinute('')
+      setActionSuccess('Appointment successfully rescheduled!')
       
       // If the reschedule was successful, redirect to the new magic link
       if (data.new_magic_link) {
@@ -231,6 +255,13 @@ export default function BookingConfirmPage() {
               </div>
             )}
 
+            {/* Action Success */}
+            {actionSuccess && (
+              <div className="bg-green-50 border border-green-200 rounded-md p-4 mb-6">
+                <p className="text-sm text-green-800">{actionSuccess}</p>
+              </div>
+            )}
+
             {/* Actions */}
             {!isCancelled && !isCompleted && appointment.can_modify && (
               <div className="flex flex-col sm:flex-row gap-3">
@@ -255,19 +286,63 @@ export default function BookingConfirmPage() {
             {showRescheduleForm && (
               <form onSubmit={handleReschedule} className="mt-6 bg-gray-50 rounded-md p-4">
                 <h3 className="text-lg font-medium text-gray-900 mb-4">Reschedule Appointment</h3>
+                
                 <div className="mb-4">
-                  <label htmlFor="newDateTime" className="block text-sm font-medium text-gray-700 mb-2">
-                    New Date & Time
+                  <label htmlFor="newDate" className="block text-sm font-medium text-gray-700 mb-2">
+                    Select Date
                   </label>
                   <input
-                    type="datetime-local"
-                    id="newDateTime"
-                    value={newDateTime}
-                    onChange={(e) => setNewDateTime(e.target.value)}
+                    type="date"
+                    id="newDate"
+                    value={newDate}
+                    onChange={(e) => setNewDate(e.target.value)}
+                    min={format(new Date(), 'yyyy-MM-dd')}
                     required
                     className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Select Time
+                  </label>
+                  <div className="flex gap-3">
+                    <div className="flex-1">
+                      <select
+                        value={newHour}
+                        onChange={(e) => setNewHour(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">Hour</option>
+                        {hours.map(hour => (
+                          <option key={hour} value={hour}>
+                            {hour > 12 ? hour - 12 : hour} {hour >= 12 ? 'PM' : 'AM'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex-1">
+                      <select
+                        value={newMinute}
+                        onChange={(e) => setNewMinute(e.target.value)}
+                        required
+                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">Minute</option>
+                        {minutes.map(minute => (
+                          <option key={minute} value={minute}>
+                            {minute}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Available: 9:00 AM - 8:00 PM (15-minute intervals)
+                  </p>
+                </div>
+
                 <div className="flex gap-3">
                   <button
                     type="submit"
@@ -278,7 +353,13 @@ export default function BookingConfirmPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowRescheduleForm(false)}
+                    onClick={() => {
+                      setShowRescheduleForm(false)
+                      setNewDate('')
+                      setNewHour('')
+                      setNewMinute('')
+                      setActionError('')
+                    }}
                     disabled={actionLoading}
                     className="flex-1 bg-gray-300 text-gray-700 px-4 py-2 rounded-md font-medium hover:bg-gray-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
@@ -293,6 +374,11 @@ export default function BookingConfirmPage() {
               <div className="mt-6 text-center text-sm text-gray-500">
                 {isCancelled && 'This appointment has been cancelled.'}
                 {isCompleted && 'This appointment has been completed.'}
+                {appointment.token_expired && (
+                  <p className="mt-2 text-orange-600">
+                    Note: This booking link has expired since the appointment was cancelled.
+                  </p>
+                )}
                 <p className="mt-2">If you have any questions, please contact your stylist directly.</p>
               </div>
             )}

@@ -94,3 +94,25 @@ def resolve_token(plaintext: str, db: Session) -> Optional[BookingToken]:
         return None
     
     return booking_token
+
+
+def resolve_token_ignore_expiration(plaintext: str, db: Session) -> Optional[BookingToken]:
+    """
+    Resolve a plaintext token to its BookingToken record, ignoring expiration.
+    
+    This is used for expired tokens to still retrieve appointment information.
+    
+    Args:
+        plaintext: The plaintext token from the magic link
+        db: Database session
+        
+    Returns:
+        BookingToken if token exists (even if expired), None otherwise
+    """
+    token_hash = hashlib.sha256(plaintext.encode()).hexdigest()
+    
+    booking_token = db.query(BookingToken).filter(
+        BookingToken.token_hash == token_hash
+    ).first()
+    
+    return booking_token
