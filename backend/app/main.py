@@ -88,7 +88,7 @@ app.include_router(appointments_router, prefix="/api", tags=["appointments"])
 app.include_router(stylists_router, prefix="/api", tags=["stylists"])
 app.include_router(auth_router, prefix="/api", tags=["auth"])
 app.include_router(book_router, tags=["book"])  # public, no /api prefix
-app.include_router(booking_confirm_router, tags=["booking_confirm"])  # public, no /api prefix
+app.include_router(booking_confirm_router, prefix="/api", tags=["booking_confirm"])  # use /api prefix for API calls
 app.include_router(frontend_router, tags=["frontend"])
 app.include_router(calendar_webhooks_router, prefix="/api", tags=["calendar_webhooks"])
 

@@ -26,21 +26,24 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/webhook/, '')
       },
-      '/book': {
+      '^/book/': {
         target: 'http://backend:8000',
         changeOrigin: true,
       },
     },
-    // Add SPA fallback middleware
-    middlewares: (config) => {
-      config.middlewares.use(({ url }, res, next) => {
-        // Don't intercept API routes, webhooks, or booking routes
-        if (url?.startsWith('/api') || url?.startsWith('/webhooks') || url?.startsWith('/webhook') || url?.startsWith('/book')) {
-          next()
-          return
+    // Add SPA fallback using Vite's configureServer hook
+    configureServer: (server) => {
+      server.middlewares.use((req, res, next) => {
+        // Skip API routes and static files
+        if (req.url?.startsWith('/api') || 
+            req.url?.startsWith('/webhooks') || 
+            req.url?.startsWith('/webhook') || 
+            req.url?.startsWith('/book') ||
+            req.url?.includes('.')) {
+          return next()
         }
         
-        // For all other routes, serve index.html (SPA fallback)
+        // Serve index.html for all other routes (SPA fallback)
         const indexPath = path.resolve(__dirname, 'index.html')
         try {
           const indexContent = fs.readFileSync(indexPath, 'utf-8')

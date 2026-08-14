@@ -38,7 +38,7 @@ export default function BookingConfirmPage() {
     }
 
     try {
-      const response = await fetch(`/booking/confirm/${token}`)
+      const response = await fetch(`/api/booking/confirm/${token}`)
       if (!response.ok) {
         if (response.status === 401) {
           setError('This link has expired or is invalid. Please contact your stylist directly.')
@@ -69,7 +69,7 @@ export default function BookingConfirmPage() {
     setActionError('')
 
     try {
-      const response = await fetch(`/booking/confirm/${token}/cancel`, {
+      const response = await fetch(`/api/booking/confirm/${token}/cancel`, {
         method: 'POST',
       })
 
@@ -95,7 +95,7 @@ export default function BookingConfirmPage() {
     setActionError('')
 
     try {
-      const response = await fetch(`/booking/confirm/${token}/reschedule`, {
+      const response = await fetch(`/api/booking/confirm/${token}/reschedule`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ new_start_time: newDateTime }),
