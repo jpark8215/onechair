@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     RESEND_API_KEY: Optional[str] = None
     EMAIL_FROM: str = "bookings@onechair.app"
 
+    # Refund Policy (in hours before appointment)
+    REFUND_FULL_HOURS: int = 48  # Full refund if cancelled >= 48 hours before
+    REFUND_PARTIAL_HOURS: int = 24  # Partial refund if cancelled 24-48 hours before
+    REFUND_PARTIAL_PERCENT: float = 0.5  # 50% refund for partial refund
+
+    # Working Hours (in stylist's timezone)
+    WORKING_HOURS_START: int = 9  # 9 AM
+    WORKING_HOURS_END: int = 21  # 9 PM (21:00)
+
     class Config:
         env_file = ".env"
         case_sensitive = True

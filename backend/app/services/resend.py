@@ -188,7 +188,9 @@ See you soon!
         service: str,
         stylist_name: str,
         start_time: str,
+        refund_message: str = "",
     ) -> str:
+        refund_section = f"<p><strong>Refund Status:</strong> {refund_message}</p>" if refund_message else ""
         return f"""
 <p>Hi {client_name},</p>
 <p>Your appointment has been cancelled.</p>
@@ -197,6 +199,7 @@ See you soon!
   <li><strong>Stylist:</strong> {stylist_name}</li>
   <li><strong>Original Date/Time:</strong> {start_time}</li>
 </ul>
+{refund_section}
 <p>If you didn't request this cancellation, please contact {stylist_name} directly.</p>
 """
 
@@ -206,7 +209,9 @@ See you soon!
         service: str,
         stylist_name: str,
         start_time: str,
+        refund_message: str = "",
     ) -> str:
+        refund_section = f"\nRefund Status: {refund_message}" if refund_message else ""
         return f"""
 Hi {client_name},
 
@@ -215,6 +220,7 @@ Your appointment has been cancelled.
 Service: {service}
 Stylist: {stylist_name}
 Original Date/Time: {start_time}
+{refund_section}
 
 If you didn't request this cancellation, please contact {stylist_name} directly.
 """

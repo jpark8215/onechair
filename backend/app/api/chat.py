@@ -111,7 +111,7 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None, dur
                 break
         
         if hour is None:
-            hour = 10  # Default to 10am if no time specified
+            hour = 9  # Default to 9am (working hours start) if no time specified
         
         # Extract day
         day_offset = 0
@@ -144,6 +144,15 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None, dur
         # Add day offset and hour
         start_time = today_midnight + timedelta(days=day_offset, hours=hour)
         
+        # Validate and adjust to working hours (9am-9pm)
+        hour_local = start_time.hour
+        if hour_local < 9:
+            # If before 9am, move to 9am same day
+            start_time = start_time.replace(hour=9, minute=0)
+        elif hour_local >= 21:
+            # If after 9pm, move to 9am next day
+            start_time = (start_time + timedelta(days=1)).replace(hour=9, minute=0)
+        
         # If the requested time is today and has already passed, schedule for next week
         if day_offset == 0 and start_time < now_actual:
             start_time = start_time + timedelta(days=7)
@@ -159,11 +168,11 @@ def parse_natural_language_time(time_str: str, stylist_timezone: str = None, dur
         
     except Exception as e:
         logger.error(f"Failed to parse time string '{time_str}': {e}")
-        # Fallback to tomorrow at 10am in stylist's timezone
+        # Fallback to tomorrow at 9am in stylist's timezone
         tz = pytz.timezone(stylist_timezone) if stylist_timezone else timezone.utc
         now = datetime.now(tz)
         start_time = now + timedelta(days=1)
-        start_time = start_time.replace(hour=10, minute=0, second=0, microsecond=0)
+        start_time = start_time.replace(hour=9, minute=0, second=0, microsecond=0)
         end_time = start_time + timedelta(minutes=duration_minutes)
         start_time_utc = start_time.astimezone(timezone.utc)
         end_time_utc = end_time.astimezone(timezone.utc)
@@ -293,19 +302,47 @@ async def _create_appointment_from_conversation(
         except Exception as e:
             logger.error(f"Failed to parse end_time: {e}")
     
-    # Final fallback: tomorrow at 10am in stylist's timezone
+    # Final fallback: tomorrow at 9am in stylist's timezone
     if not start_time:
         import pytz
         tz = pytz.timezone(stylist.timezone) if stylist.timezone else timezone.utc
         now = datetime.now(tz)
-        # Get tomorrow at midnight, then add 10 hours
+        # Get tomorrow at midnight, then add 9 hours
         tomorrow_midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        start_time = tomorrow_midnight + timedelta(hours=10)
+        start_time = tomorrow_midnight + timedelta(hours=9)
         end_time = start_time + timedelta(minutes=duration_minutes)
         # Convert to UTC for storage
         start_time = start_time.astimezone(timezone.utc)
         end_time = end_time.astimezone(timezone.utc)
         logger.warning(f"No valid time found, using default: {start_time} - {end_time}")
+    
+    # Validate time is within working hours (9am-9pm) in stylist's timezone
+    if stylist.timezone:
+        try:
+            import pytz
+            tz = pytz.timezone(stylist.timezone)
+            start_time_local = start_time.astimezone(tz)
+            hour_local = start_time_local.hour
+            
+            # Working hours: 9 AM to 9 PM (21:00)
+            if hour_local < 9 or hour_local >= 21:
+                logger.warning(f"Requested time {start_time} ({hour_local}:00 in {stylist.timezone}) is outside working hours (9am-9pm)")
+                # Adjust to next available time within working hours
+                if hour_local < 9:
+                    # If before 9am, move to 9am same day
+                    start_time_local = start_time_local.replace(hour=9, minute=0, second=0, microsecond=0)
+                else:
+                    # If after 9pm, move to 9am next day
+                    start_time_local = (start_time_local + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+                
+                # Recalculate end time and convert back to UTC
+                end_time_local = start_time_local + timedelta(minutes=duration_minutes)
+                start_time = start_time_local.astimezone(timezone.utc)
+                end_time = end_time_local.astimezone(timezone.utc)
+                logger.info(f"Adjusted time to working hours: {start_time} - {end_time}")
+        except Exception as e:
+            logger.warning(f"Failed to validate working hours: {e}")
+            # If timezone conversion fails, proceed with original time
     
     # Resolve or create service record
     service_name = collected.get("service_name") or collected.get("service", "Service")
@@ -579,11 +616,11 @@ async def _handle_init(
             for i, s in enumerate(services[:6])
         ])
         return (
-            f"Hi! I'm {bot}. What service can I book for you today?\n\n"
+            f"Hi! I'm {bot}.\nWhat service can I book for you today?\n\n"
             f"We offer:\n{service_list}\n\n"
             f"Reply with the service name or number."
         )
-    return f"Hi! I'm {bot}. What service can I book for you today?"
+    return f"Hi! I'm {bot}.\nWhat service can I book for you today?"
 
 
 async def _handle_service(

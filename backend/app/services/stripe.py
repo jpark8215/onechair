@@ -138,6 +138,53 @@ class StripeService:
             logger.error(f"Unexpected error retrieving payment intent: {e}")
             raise ValueError("An unexpected error occurred while retrieving the payment intent")
 
+    def create_refund(
+        self,
+        payment_intent_id: str,
+        amount: Optional[int] = None,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, str]] = None
+    ) -> stripe.Refund:
+        """
+        Create a refund for a payment intent.
+
+        Args:
+            payment_intent_id: Stripe Payment Intent ID to refund
+            amount: Amount in cents to refund (if None, refunds full amount)
+            reason: Reason for the refund (e.g., 'requested_by_customer', 'duplicate')
+            metadata: Optional metadata to attach to the refund
+
+        Returns:
+            Stripe Refund object
+
+        Raises:
+            ValueError: If refund creation fails
+        """
+        try:
+            refund_params = {
+                "payment_intent": payment_intent_id,
+            }
+            
+            if amount is not None:
+                refund_params["amount"] = amount
+            
+            if reason:
+                refund_params["reason"] = reason
+            
+            if metadata:
+                refund_params["metadata"] = metadata
+
+            refund = stripe.Refund.create(**refund_params)
+            logger.info(f"Created refund {refund.id} for payment intent {payment_intent_id}")
+            return refund
+            
+        except stripe.error.StripeError as e:
+            logger.error(f"Stripe refund creation failed: {e}")
+            raise ValueError(f"Failed to create refund: {str(e)}")
+        except Exception as e:
+            logger.error(f"Unexpected error creating refund: {e}")
+            raise ValueError("An unexpected error occurred while creating the refund")
+
 
 # Global instance
 stripe_service = StripeService()

@@ -90,7 +90,9 @@ async def send_booking_confirmation(
 async def send_cancellation_emails(
     appointment: Appointment,
     stylist: Stylist,
-    db: Session
+    db: Session,
+    refund_amount: float = 0,
+    refund_reason: str = "no_refund"
 ) -> bool:
     """
     Send cancellation emails to both client and stylist.
@@ -99,6 +101,8 @@ async def send_cancellation_emails(
         appointment: The appointment that was cancelled
         stylist: The stylist
         db: Database session
+        refund_amount: Amount refunded to customer
+        refund_reason: Reason for refund (full_refund, partial_refund, no_refund)
         
     Returns:
         True if emails were sent successfully, False otherwise
@@ -127,12 +131,23 @@ async def send_cancellation_emails(
             logger.warning(f"Failed to format time in stylist timezone: {e}")
             formatted_time = appointment.start_time.strftime("%B %d, %Y at %I:%M %p UTC")
         
+        # Format refund message
+        refund_message = ""
+        if refund_amount > 0:
+            if refund_reason == "full_refund":
+                refund_message = f"A full refund of ${refund_amount:.2f} has been processed to your original payment method."
+            elif refund_reason == "partial_refund":
+                refund_message = f"A partial refund of ${refund_amount:.2f} has been processed to your original payment method."
+        else:
+            refund_message = "According to our cancellation policy, no refund is available for this cancellation."
+        
         # Send emails in parallel
         client_html = resend_service.cancellation_client_html(
             client_name=appointment.client_name,
             service=appointment.service_name or appointment.service_description or "Service",
             stylist_name=stylist.name,
-            start_time=formatted_time
+            start_time=formatted_time,
+            refund_message=refund_message
         )
         
         client_text = resend_service.cancellation_client_text(

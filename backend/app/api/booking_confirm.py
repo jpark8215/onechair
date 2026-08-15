@@ -14,6 +14,7 @@ from app.models.stylist import Stylist
 from app.services.token_service import resolve_token, create_token, resolve_token_ignore_expiration
 from app.services.notification_service import send_cancellation_emails, send_reschedule_emails
 from app.services.google_calendar import google_calendar_service
+from app.services.stripe import stripe_service
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -149,23 +150,81 @@ class RescheduleRequest(BaseModel):
     new_start_time: datetime
 
 
-def check_48_hour_policy(appointment: Appointment) -> tuple[bool, Optional[str]]:
+def check_modification_policy(appointment: Appointment) -> tuple[bool, Optional[str]]:
     """
-    Check if the appointment can be modified based on the 48-hour policy.
+    Check if the appointment can be modified based on the refund policy.
+    
+    Allow modification up to 24 hours before appointment (matching refund eligibility).
     
     Returns:
         Tuple of (can_modify, error_message)
     """
     now = datetime.now(timezone.utc)
     time_until_appointment = appointment.start_time - now
+    hours_until = time_until_appointment.total_seconds() / 3600
     
-    if time_until_appointment < timedelta(hours=48):
-        hours_remaining = time_until_appointment.total_seconds() / 3600
-        if hours_remaining < 0:
+    # Allow modification up to 24 hours before (matches partial refund eligibility)
+    if hours_until < settings.REFUND_PARTIAL_HOURS:
+        if hours_until < 0:
             return False, "This appointment has already passed."
-        return False, f"Appointments can only be modified up to 48 hours before the scheduled time. Your appointment is in {hours_remaining:.1f} hours."
+        return False, f"Appointments can only be modified up to 24 hours before the scheduled time. Your appointment is in {hours_until:.1f} hours."
     
     return True, None
+
+
+def check_reschedule_policy(appointment: Appointment) -> tuple[bool, Optional[str]]:
+    """
+    Check if the appointment can be rescheduled based on the 48-hour policy.
+    
+    Rescheduling requires more time for calendar coordination and finding new slots.
+    
+    Returns:
+        Tuple of (can_modify, error_message)
+    """
+    now = datetime.now(timezone.utc)
+    time_until_appointment = appointment.start_time - now
+    hours_until = time_until_appointment.total_seconds() / 3600
+    
+    # Rescheduling requires 48 hours advance notice
+    if hours_until < 48:
+        if hours_until < 0:
+            return False, "This appointment has already passed."
+        return False, f"Appointments can only be rescheduled up to 48 hours before the scheduled time. Your appointment is in {hours_until:.1f} hours."
+    
+    return True, None
+
+
+def calculate_refund_amount(appointment: Appointment) -> tuple[int, str]:
+    """
+    Calculate refund amount based on cancellation timing and refund policy.
+    
+    Args:
+        appointment: Appointment object
+    
+    Returns:
+        Tuple of (refund_amount_cents, refund_reason)
+    """
+    if not appointment.deposit_amount or not appointment.stripe_payment_intent:
+        return 0, "no_deposit"
+    
+    now = datetime.now(timezone.utc)
+    time_until_appointment = appointment.start_time - now
+    hours_until = time_until_appointment.total_seconds() / 3600
+    
+    deposit_cents = int(float(appointment.deposit_amount) * 100)  # Convert to cents
+    
+    # Full refund if cancelled >= 48 hours before
+    if hours_until >= settings.REFUND_FULL_HOURS:
+        return deposit_cents, "full_refund"
+    
+    # Partial refund if cancelled 24-48 hours before
+    elif hours_until >= settings.REFUND_PARTIAL_HOURS:
+        partial_amount = int(deposit_cents * settings.REFUND_PARTIAL_PERCENT)
+        return partial_amount, "partial_refund"
+    
+    # No refund if cancelled < 24 hours before
+    else:
+        return 0, "no_refund"
 
 
 @router.get("/booking/confirm/{token}")
@@ -244,8 +303,25 @@ async def get_appointment_details(token: str, db: Session = Depends(get_db)):
         logger.warning(f"Failed to format time in stylist timezone: {e}")
         formatted_time = appointment.start_time.strftime("%B %d, %Y at %I:%M %p UTC")
     
-    # Check 48-hour policy
-    can_modify, policy_message = check_48_hour_policy(appointment)
+    # Check cancellation policy (24-hour restriction matching refund eligibility)
+    can_cancel, cancel_message = check_modification_policy(appointment)
+    
+    # Check reschedule policy (48-hour restriction)
+    can_reschedule, reschedule_message = check_reschedule_policy(appointment)
+    
+    # Check cancellation/refund policy for user information
+    now = datetime.now(timezone.utc)
+    time_until_appointment = appointment.start_time - now
+    hours_until = time_until_appointment.total_seconds() / 3600
+    
+    # Determine refund eligibility
+    refund_eligibility = ""
+    if hours_until >= settings.REFUND_FULL_HOURS:
+        refund_eligibility = "full_refund"
+    elif hours_until >= settings.REFUND_PARTIAL_HOURS:
+        refund_eligibility = "partial_refund"
+    else:
+        refund_eligibility = "no_refund"
     
     # Build magic link URL
     magic_link = f"{settings.FRONTEND_URL}/booking/confirm/{token}"
@@ -256,12 +332,17 @@ async def get_appointment_details(token: str, db: Session = Depends(get_db)):
         "service_name": appointment.service_name or appointment.service_description or "Service",
         "stylist_name": stylist.name,
         "stylist_email": stylist.email,
+        "stylist_timezone": stylist.timezone,
         "start_time": appointment.start_time.isoformat(),
         "formatted_time": formatted_time,
         "status": appointment.status,
         "magic_link": magic_link,
-        "can_modify": can_modify,
-        "policy_message": policy_message,
+        "can_modify": can_cancel,  # For backwards compatibility
+        "can_cancel": can_cancel,
+        "can_reschedule": can_reschedule,
+        "policy_message": cancel_message if not can_cancel else reschedule_message if not can_reschedule else None,
+        "refund_eligibility": refund_eligibility,
+        "hours_until_appointment": hours_until,
     }
 
 
@@ -299,8 +380,8 @@ async def cancel_appointment(token: str, db: Session = Depends(get_db)):
             detail="Appointment is already cancelled"
         )
     
-    # Check 48-hour policy
-    can_modify, policy_message = check_48_hour_policy(appointment)
+    # Check 24-hour cancellation policy (matching refund eligibility)
+    can_modify, policy_message = check_modification_policy(appointment)
     if not can_modify:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -310,9 +391,39 @@ async def cancel_appointment(token: str, db: Session = Depends(get_db)):
     # Get stylist for calendar operations
     stylist = db.query(Stylist).filter(Stylist.id == appointment.stylist_id).first()
     
+    # Calculate refund amount
+    refund_amount_cents, refund_reason = calculate_refund_amount(appointment)
+    
+    # Process refund if applicable
+    refund_id = None
+    if refund_amount_cents > 0 and appointment.stripe_payment_intent:
+        try:
+            refund = stripe_service.create_refund(
+                payment_intent_id=appointment.stripe_payment_intent,
+                amount=refund_amount_cents,
+                reason="requested_by_customer",
+                metadata={
+                    "appointment_id": str(appointment.id),
+                    "refund_reason": refund_reason,
+                    "cancelled_at": datetime.now(timezone.utc).isoformat()
+                }
+            )
+            refund_id = refund.id
+            logger.info(f"Processed refund {refund_id} of {refund_amount_cents} cents for appointment {appointment.id}")
+        except Exception as e:
+            logger.error(f"Failed to process refund for appointment {appointment.id}: {e}")
+            # Don't fail the cancellation if refund processing fails
+    
     # Cancel appointment and expire token
     appointment.status = "cancelled"
     booking_token.expires_at = datetime.now(timezone.utc)
+    
+    # Update deposit status
+    if refund_amount_cents > 0:
+        appointment.deposit_status = f"refunded_{refund_reason}"
+    elif appointment.deposit_amount:
+        appointment.deposit_status = "no_refund"
+    
     db.commit()
     
     # Cancel Google Calendar event if it exists
@@ -335,11 +446,19 @@ async def cancel_appointment(token: str, db: Session = Depends(get_db)):
             send_cancellation_emails(
                 appointment=appointment,
                 stylist=stylist,
-                db=db
+                db=db,
+                refund_amount=refund_amount_cents / 100 if refund_amount_cents > 0 else 0,
+                refund_reason=refund_reason
             )
         )
     
-    return {"status": "cancelled", "appointment_id": str(appointment.id)}
+    return {
+        "status": "cancelled",
+        "appointment_id": str(appointment.id),
+        "refund_amount": refund_amount_cents / 100 if refund_amount_cents > 0 else 0,
+        "refund_reason": refund_reason,
+        "refund_id": refund_id
+    }
 
 
 @router.post("/booking/confirm/{token}/reschedule")
@@ -374,13 +493,16 @@ async def reschedule_appointment(
             detail=f"Cannot reschedule a {appointment.status} appointment"
         )
     
-    # Check 48-hour policy
-    can_modify, policy_message = check_48_hour_policy(appointment)
+    # Check 48-hour reschedule policy
+    can_modify, policy_message = check_reschedule_policy(appointment)
     if not can_modify:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=policy_message
         )
+    
+    # Get stylist for calendar checks and validation
+    stylist = db.query(Stylist).filter(Stylist.id == appointment.stylist_id).first()
     
     # Validate new time is in the future
     if reschedule_data.new_start_time < datetime.now(timezone.utc):
@@ -389,14 +511,29 @@ async def reschedule_appointment(
             detail="New appointment time must be in the future"
         )
     
+    # Validate new time is within working hours in stylist's timezone
+    if stylist:
+        from zoneinfo import ZoneInfo
+        try:
+            tz = ZoneInfo(stylist.timezone)
+            new_time_local = reschedule_data.new_start_time.astimezone(tz)
+            hour_local = new_time_local.hour
+            
+            if hour_local < settings.WORKING_HOURS_START or hour_local >= settings.WORKING_HOURS_END:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Appointments must be scheduled between 9:00 AM and 9:00 PM in {stylist.timezone} timezone"
+                )
+        except Exception as e:
+            logger.warning(f"Failed to validate time in stylist timezone: {e}")
+            # If timezone conversion fails, still allow the booking
+    
+    
     # Calculate new end time based on service duration
     old_start_time = appointment.start_time
     old_end_time = appointment.end_time
     duration = old_end_time - old_start_time
     new_end_time = reschedule_data.new_start_time + duration
-    
-    # Get stylist for calendar checks
-    stylist = db.query(Stylist).filter(Stylist.id == appointment.stylist_id).first()
     
     # Check for overlap with existing appointments (excluding current appointment)
     if check_appointment_overlap(
