@@ -30,6 +30,16 @@ export default function Dashboard() {
 
   useEffect(() => { loadDashboard() }, [])
 
+  // Refresh when window gains focus
+  useEffect(() => {
+    const handleFocus = () => {
+      loadDashboard()
+    }
+
+    window.addEventListener('focus', handleFocus)
+    return () => window.removeEventListener('focus', handleFocus)
+  }, [])
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (params.get('connected') === 'stripe' || params.get('connected') === 'google') {
@@ -67,7 +77,8 @@ export default function Dashboard() {
           }
         }
         
-        if (status.checks.ready_for_bookings) setTab('appointments')
+        // Removed auto-navigation to appointments tab to preserve user's tab selection
+        // if (status.checks.ready_for_bookings) setTab('appointments')
       } catch {
         navigate('/onboarding')
         return

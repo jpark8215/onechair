@@ -233,7 +233,6 @@ export default function BookingConfirmPage() {
           <h1 className="text-3xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
             Appointment Details
           </h1>
-          <p className="text-slate-600 mt-2">Manage your booking with ease</p>
         </div>
 
         {/* Main Card */}
@@ -254,47 +253,47 @@ export default function BookingConfirmPage() {
             </div>
 
             {/* Appointment Info */}
-            <div className="space-y-4 mb-6">
-              <div className="flex items-start gap-4 p-4 bg-gradient-to-r from-slate-50 to-blue-50 rounded-xl">
-                <div className="p-3 bg-indigo-100 rounded-lg">
-                  <Calendar className="w-5 h-5 text-indigo-600" />
+            <div className="space-y-3 mb-6">
+              <div className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
+                <div className="p-2 bg-slate-200 rounded">
+                  <Calendar className="w-4 h-4 text-slate-600" />
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-slate-500">Service</p>
-                  <p className="text-lg font-semibold text-slate-900">{appointment.service_name}</p>
+                  <p className="text-xs font-medium text-slate-500">Service</p>
+                  <p className="text-sm font-semibold text-slate-900">{appointment.service_name}</p>
                 </div>
               </div>
 
-              <div className="flex items-start gap-4 p-4 bg-gradient-to-r from-slate-50 to-purple-50 rounded-xl">
-                <div className="p-3 bg-purple-100 rounded-lg">
-                  <Clock className="w-5 h-5 text-purple-600" />
+              <div className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
+                <div className="p-2 bg-slate-200 rounded">
+                  <Clock className="w-4 h-4 text-slate-600" />
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-slate-500">Date & Time</p>
-                  <p className="text-lg font-semibold text-slate-900">{appointment.formatted_time}</p>
+                  <p className="text-xs font-medium text-slate-500">Date & Time</p>
+                  <p className="text-sm font-semibold text-slate-900">{appointment.formatted_time}</p>
                 </div>
               </div>
 
-              <div className="flex items-start gap-4 p-4 bg-gradient-to-r from-slate-50 to-emerald-50 rounded-xl">
-                <div className="p-3 bg-emerald-100 rounded-lg">
-                  <User className="w-5 h-5 text-emerald-600" />
+              <div className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
+                <div className="p-2 bg-slate-200 rounded">
+                  <User className="w-4 h-4 text-slate-600" />
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-slate-500">Stylist</p>
-                  <p className="text-lg font-semibold text-slate-900">{appointment.stylist_name}</p>
-                  <p className="text-sm text-slate-600">{appointment.stylist_email}</p>
+                  <p className="text-xs font-medium text-slate-500">Stylist</p>
+                  <p className="text-sm font-semibold text-slate-900">{appointment.stylist_name}</p>
+                  <p className="text-xs text-slate-600">{appointment.stylist_email}</p>
                 </div>
               </div>
 
-              <div className="flex items-start gap-4 p-4 bg-gradient-to-r from-slate-50 to-amber-50 rounded-xl">
-                <div className="p-3 bg-amber-100 rounded-lg">
-                  <div className="w-5 h-5 text-amber-600 font-bold text-sm flex items-center justify-center">
+              <div className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
+                <div className="p-2 bg-slate-200 rounded">
+                  <div className="w-4 h-4 text-slate-600 font-bold text-xs flex items-center justify-center">
                     {appointment.client_name.charAt(0)}
                   </div>
                 </div>
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-slate-500">Client</p>
-                  <p className="text-lg font-semibold text-slate-900">{appointment.client_name}</p>
+                  <p className="text-xs font-medium text-slate-500">Client</p>
+                  <p className="text-sm font-semibold text-slate-900">{appointment.client_name}</p>
                 </div>
               </div>
             </div>
