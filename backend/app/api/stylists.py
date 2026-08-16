@@ -7,6 +7,7 @@ from app.core.database import get_db
 from app.core.supabase_auth import get_auth_user, get_current_stylist, AuthUser
 from app.core.config import settings
 from app.models.stylist import Stylist
+from app.models.service import Service
 from app.services import get_zip_centroid
 from app.utils import generate_unique_slug, generate_bot_name
 
@@ -15,6 +16,7 @@ router = APIRouter()
 
 class ServiceItem(BaseModel):
     name: str
+    description: Optional[str] = None
     duration_minutes: int = 60
     price_cents: Optional[int] = None
 
@@ -77,6 +79,50 @@ def _apply_location_from_zip(stylist: Stylist, business_zip: str) -> None:
         stylist.location_lat, stylist.location_lng = centroid
 
 
+def _sync_service_table(stylist: Stylist, db: Session) -> None:
+    """Sync the Service table with stylist.services JSON field."""
+    services_json = stylist.services or []
+    
+    # Get current service records for this stylist
+    existing_services = db.query(Service).filter(Service.stylist_id == stylist.id).all()
+    existing_service_names = {s.name for s in existing_services}
+    
+    # Track which names are in the JSON
+    json_service_names = {s.get("name") for s in services_json if s.get("name")}
+    
+    # Delete services that are no longer in the JSON
+    for service in existing_services:
+        if service.name not in json_service_names:
+            db.delete(service)
+    
+    # Add or update services from JSON
+    for service_data in services_json:
+        name = service_data.get("name")
+        if not name:
+            continue
+            
+        service = db.query(Service).filter(
+            Service.stylist_id == stylist.id,
+            Service.name == name
+        ).first()
+        
+        if service:
+            # Update existing service
+            service.description = service_data.get("description")
+            service.duration_minutes = service_data.get("duration_minutes", 60)
+            service.price_cents = service_data.get("price_cents")
+        else:
+            # Create new service
+            service = Service(
+                stylist_id=stylist.id,
+                name=name,
+                description=service_data.get("description"),
+                duration_minutes=service_data.get("duration_minutes", 60),
+                price_cents=service_data.get("price_cents")
+            )
+            db.add(service)
+
+
 @router.get("/stylists/me")
 async def get_my_profile(current_stylist: Stylist = Depends(get_current_stylist)):
     return _stylist_to_dict(current_stylist)
@@ -136,6 +182,11 @@ async def create_my_profile(
     db.add(stylist)
     db.commit()
     db.refresh(stylist)
+    
+    # Sync service table with stylist.services
+    _sync_service_table(stylist, db)
+    db.commit()
+    
     return _stylist_to_dict(stylist)
 
 
@@ -170,4 +221,10 @@ async def update_my_profile(
 
     db.commit()
     db.refresh(current_stylist)
+    
+    # Sync service table with stylist.services if services were updated
+    if data.services is not None:
+        _sync_service_table(current_stylist, db)
+        db.commit()
+    
     return _stylist_to_dict(current_stylist)
